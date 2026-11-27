@@ -88,8 +88,8 @@ enum AnswerLanguage: String, Codable, CaseIterable, Identifiable {
     }
     func missingEvidence(question: String) -> String {
         localFallbackIsChinese(question: question)
-            ? "## 回答建议\n当前为仅知识库模式，未找到足以回答这个问题的相关资料。请补充资料，或切换到混合知识模式。"
-            : "## Suggested answer\nKnowledge Base Only is enabled. No relevant document evidence was found for this question. Add supporting material or switch to Hybrid Knowledge."
+            ? "当前为仅知识库模式，未找到足以回答这个问题的相关资料。请补充资料，或切换到混合知识模式。"
+            : "Knowledge Base Only is enabled. No relevant document evidence was found for this question. Add supporting material or switch to Hybrid Knowledge."
     }
 }
 
@@ -173,7 +173,39 @@ enum AnswerCleanup {
             let partialRule = !key.isEmpty && Set(key).count == 1 && "-*_".contains(key.first!)
             kept.append(partialRule ? "" : unfinished)
         }
+        // The card already says what it is. Models sometimes still open with a label such as
+        // "Suggested answer (建议回答)"; drop it, and hide it while it is still being typed.
+        if let first = kept.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            let stillTyping = unfinished != nil && first == kept.count - 1
+            if isAnswerLabel(kept[first]) || (stillTyping && mayBecomeAnswerLabel(kept[first])) {
+                kept.removeSubrange(0...first)
+                while let line = kept.first, line.trimmingCharacters(in: .whitespaces).isEmpty { kept.removeFirst() }
+            }
+        }
         return kept.joined(separator: "\n")
+    }
+
+    private static let answerLabels = ["suggested answer", "suggested reply", "answer", "建议回答", "回答建议", "建議回答", "回答建議",
+                                       "可以这样说", "可以這樣說", "参考回答", "參考回答"]
+    /// "Suggested answer", "## 建议回答", "**Suggested answer:**", "Suggested answer（建议回答）" and the like.
+    static func isAnswerLabel(_ line: String) -> Bool {
+        let key = labelKey(line)
+        guard !key.isEmpty else { return false }
+        if answerLabels.contains(key) { return true }
+        // A label followed by its translation in brackets.
+        guard let open = key.firstIndex(where: { $0 == "(" || $0 == "（" }), key.last == ")" || key.last == "）" else { return false }
+        let head = key[..<open].trimmingCharacters(in: .whitespaces)
+        let inner = key[key.index(after: open)..<key.index(before: key.endIndex)].trimmingCharacters(in: .whitespaces)
+        return answerLabels.contains(head) && answerLabels.contains(inner)
+    }
+    private static func mayBecomeAnswerLabel(_ line: String) -> Bool {
+        let key = labelKey(line)
+        guard !key.isEmpty else { return true }
+        return answerLabels.contains { $0 != "answer" && $0.hasPrefix(key) } || isAnswerLabel(line)
+            || answerLabels.contains { key.hasPrefix($0 + " (") || key.hasPrefix($0 + "(") || key.hasPrefix($0 + "（") }
+    }
+    private static func labelKey(_ line: String) -> String {
+        line.trimmingCharacters(in: CharacterSet(charactersIn: "#*_:： \t")).lowercased()
     }
     private static func isRule(_ line: String) -> Bool {
         line.range(of: #"^\s*([-*_])(\s*\1){2,}\s*$"#, options: .regularExpression) != nil

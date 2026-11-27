@@ -84,7 +84,7 @@ private struct MenuContent: View {
         Button {
             Task { await coordinator.toggle() }
         } label: {
-            Label(t(coordinator.isRunning ? "Stop Listening" : "Start Listening"), systemImage: coordinator.isRunning ? "stop.circle" : "play.circle")
+            Label(t(coordinator.isRunning ? "Stop Listening" : "Start Listening") + " (\(hotkeys.toggleListening.display))", systemImage: coordinator.isRunning ? "stop.circle" : "play.circle")
         }
         .disabled(coordinator.isTransitioning)
 
@@ -202,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.overlay?.contentHeightChanged(height) }
         }, onMinimumHeight: { [weak self] height in
             DispatchQueue.main.async { self?.overlay?.minimumContentHeightChanged(height) }
-        }))
+        }, growsToFit: { [weak self] height in self?.overlay?.growsToFit(height: height) ?? false }))
         if !coordinator.onboarding.state.shouldPresent || coordinator.isMock {
             coordinator.onboarding.enterOverlay()
             overlay.orderFrontRegardless()
@@ -230,13 +230,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self?.syncGuidancePresentation() }
         }
         syncGuidancePresentation()
+        // Opening the app shows the window even when it docks; it tucks away only after the
+        // pointer has visited it and left. (Applying preferences above tucked a docked window.)
+        if !coordinator.onboarding.state.shouldPresent || coordinator.isMock { overlay.revealUntilVisited() }
         coordinator.onShowOverlay = { [weak self] automatic in self?.overlay?.showForAnswer(automatic: automatic) }
 
         hotkeys.onError = { [weak self] message in self?.coordinator.statusMessage = message }
         hotkeys.register(
             store: coordinator.hotkeys,
             onSuggest: { [weak self] mode in self?.coordinator.requestSuggestion(mode: mode) },
-            onToggleOverlay: { [weak self] in self?.toggleOverlay() }
+            onToggleOverlay: { [weak self] in self?.toggleOverlay() },
+            onToggleListening: { [weak self] in self?.coordinator.toggleListeningFromShortcut() }
         )
         // Rebind live whenever Settings records a new shortcut.
         coordinator.onHotkeysChanged = { [weak self] in self?.hotkeys.reload() }
@@ -354,7 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return true
         }
-        overlay?.reveal()
+        // A Dock click: the pointer is on the Dock, so stay visible until it reaches the window.
+        overlay?.revealUntilVisited()
         overlay?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         return true
@@ -472,7 +477,7 @@ extension AppDelegate: NSWindowDelegate {
         coordinator.onboarding.isPresentingGuide = false
         coordinator.onboarding.enterOverlay()
         syncGuidancePresentation()
-        overlay?.revealAfterOnboarding()
+        overlay?.revealUntilVisited()
         overlay?.makeKeyAndOrderFront(nil)
     }
 }

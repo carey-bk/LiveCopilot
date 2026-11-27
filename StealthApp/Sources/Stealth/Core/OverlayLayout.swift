@@ -24,6 +24,27 @@ enum OverlayLayout {
         let x = docked ? inset.maxX - width : min(max(frame.minX, inset.minX), inset.maxX - width)
         return CGRect(x: x, y: top - height, width: width, height: height)
     }
+    /// One frame of an exponential ease toward `goal` (about 95% within 0.22 s), on whole
+    /// backing pixels. It always makes progress and lands exactly on the goal.
+    static func easedHeight(from current: CGFloat, to goal: CGFloat, elapsed: TimeInterval,
+                            timeConstant: TimeInterval = 0.075, scale: CGFloat = 2) -> CGFloat {
+        guard current.isFinite, goal.isFinite else { return goal }
+        let pixel = 1 / max(1, scale)
+        guard abs(goal - current) > pixel else { return goal }
+        let progress = 1 - CGFloat(exp(-max(0, elapsed) / max(0.001, timeConstant)))
+        var next = ((current + (goal - current) * progress) / pixel).rounded() * pixel
+        if abs(next - current) < pixel { next = current + (goal > current ? pixel : -pixel) }
+        if abs(goal - next) <= pixel || (goal - current) * (goal - next) < 0 { return goal }
+        return next
+    }
+    /// The vertical position for a drag of a docked window: x stays on the edge, the window
+    /// stays fully inside the visible frame.
+    static func verticallyDragged(_ frame: CGRect, by deltaY: CGFloat, visible: CGRect) -> CGRect {
+        let inset = visible.insetBy(dx: 12, dy: 12)
+        let maxY = inset.maxY - frame.height
+        let y = min(max(frame.minY + deltaY, inset.minY), max(inset.minY, maxY))
+        return CGRect(x: frame.minX, y: y, width: frame.width, height: frame.height)
+    }
     static func atRightEdge(_ point: CGPoint, screen: CGRect, visible: CGRect) -> Bool {
         // Do not capture the menu-bar or Dock corners; no keyboard/mouse event interception.
         point.x >= screen.maxX - 3 && point.x <= screen.maxX &&

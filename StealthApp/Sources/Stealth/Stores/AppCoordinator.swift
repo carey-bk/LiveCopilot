@@ -158,6 +158,7 @@ final class AppCoordinator: ObservableObject {
         gate.onDecision = { [weak self] score in
             guard let self else { return }
             self.layaLastScore = score
+            self.layaMeter.record(score)
             // Numbers only: why an automatic answer did or did not follow is otherwise lost on quit.
             DebugLog.log(String(format: "laya.score value=%.3f threshold=%.2f", score, self.settings.layaThreshold))
         }
@@ -387,14 +388,16 @@ final class AppCoordinator: ObservableObject {
     private func recordLaya(_ event: LayaGateEvent) {
         // A late microphone echo final is diagnostic only. Keep the decision for the
         // remote question visible, including below-threshold and duplicate decisions.
-        if ![.ownSpeechStarted, .ownSpeechEnded, .otherSpeechStarted, .otherSpeechEnded, .inputReceived, .received, .predictionStarted, .predictionCompleted, .discarded, .candidateRetired, .predictionRetired, .echoIgnored, .echoHeld].contains(event) { layaGateStatus = event }
+        if ![.ownSpeechStarted, .ownSpeechEnded, .otherSpeechStarted, .otherSpeechEnded, .inputReceived, .received, .predictionStarted, .predictionCompleted, .discarded, .candidateRetired, .predictionRetired, .overlapKept, .echoIgnored, .echoHeld].contains(event) { layaGateStatus = event }
         if !isMock {
             LayaGateDiagnostics.record(event)
-            if [.dispatched, .belowThreshold, .ownSpeech, .ownTranscript, .candidateRetired, .predictionRetired, .staleCandidate,
+            if [.dispatched, .belowThreshold, .ownSpeech, .ownTranscript, .candidateRetired, .predictionRetired, .overlapKept, .staleCandidate,
                 .duplicate, .expired, .busy, .echoHeld, .echoIgnored].contains(event) { DebugLog.log("laya.event \(event.rawValue)") }
         }
     }
     @Published private(set) var layaLastScore: Double?
+    /// Drives the overlay's automatic-answer threshold meter.
+    let layaMeter = LayaMeterStore()
     @Published var knowledgeDocuments: [KnowledgeDocument] = []
     @Published var isIndexing = false {
         didSet {
@@ -580,6 +583,7 @@ final class AppCoordinator: ObservableObject {
         questionTask?.cancel(); questionTask = nil; pendingAutomatic = nil
         layaPartialTask?.cancel(); layaPartialTask = nil; pendingLayaPartial = nil; lastLayaPartialSubmissionAt = 0
         layaLastScore = nil
+        layaMeter.reset()
         layaGate.reset()
         if releaseRuntime { laya.stop() }
     }
@@ -724,6 +728,16 @@ final class AppCoordinator: ObservableObject {
         onHotkeysChanged?(); return true
     }
     @discardableResult func resetOverlayHotkey() -> Bool { updateOverlayHotkey(HotkeyStore.defaultToggleOverlay) }
+    @discardableResult func updateListeningHotkey(_ combo: HotkeyCombo) -> Bool {
+        guard hotkeys.setToggleListening(combo) else { return false }
+        onHotkeysChanged?(); return true
+    }
+    @discardableResult func resetListeningHotkey() -> Bool { updateListeningHotkey(HotkeyStore.defaultToggleListening) }
+    /// The global listening shortcut. Ignored while audio is still starting or stopping.
+    func toggleListeningFromShortcut() {
+        guard !isTransitioning, !isShuttingDown else { return }
+        Task { await toggle() }
+    }
     @discardableResult func refreshKeyState(interactive: Bool = false) -> Task<Void, Never>? {
         guard !isCheckingKey else { return nil }
         liveKeyCheckFeedback = interactive ? .checking : nil
@@ -1310,7 +1324,9 @@ final class AppCoordinator: ObservableObject {
         // the user's speech. Only a final whose audio is clearly the user's (for example quoting the
         // far end after it stopped) is kept.
         if assessment.systemActive, repeatsFarEnd, assessment.isEcho || assessment.echoPathKnown {
-            if final, assessment.isStronglyOwn { return .own }
+            // Kept only on evidence replay cannot produce: clearly louder than any replay, or
+            // sustained speech while the far end was silent.
+            if final, assessment.isStronglyOwn, assessment.reliableOwnMS >= EchoMonitor.ownEvidenceMS { return .own }
             if final { echo.note { $0.textEchoFinals += 1 } }
             return .echo
         }
@@ -1420,7 +1436,9 @@ final class AppCoordinator: ObservableObject {
                              endMS: fragment.endMS, receivedAt: fragment.receivedAt)
             return false
         }
-        switch micEvidence(text: fragment.text, from: start, to: end, now: now, final: true) {
+        let evidence = micEvidence(text: fragment.text, from: start, to: end, now: now, final: true)
+        logMicFinal(evidence, text: fragment.text, from: start, to: end, now: now, confirmed: confirmed)
+        switch evidence {
         case .echo:
             echo.note { $0.ignoredFinals += 1; if confirmed { $0.confirmedTurnEchoFinals += 1 } }
             if usesLaya, isRunning { recordLaya(.echoIgnored) }
@@ -1432,6 +1450,18 @@ final class AppCoordinator: ObservableObject {
         case .own:
             return false
         }
+    }
+    /// Numbers only, never transcript text: why a microphone final was kept or dropped.
+    private func logMicFinal(_ evidence: MicEvidence, text: String, from start: TimeInterval, to end: TimeInterval,
+                             now: TimeInterval, confirmed: Bool) {
+        let a = echo.assess(from: start, to: end, now: now)
+        let similarity = EchoText.similarity(text, to: farEndTexts.filter { $0.at >= start - 1 }.map(\.text))
+        let verdict: String
+        switch evidence { case .echo: verdict = "echo"; case .own: verdict = "own"; case .unknown: verdict = "unclear" }
+        DebugLog.log("echo.mic_final verdict=\(verdict) confirmed_turn=\(confirmed) echo_ms=\(a.echoMS) own_ms=\(a.ownMS)"
+                     + " clear_ms=\(a.clearOwnMS) silent_ms=\(a.silentOwnMS) unclear_ms=\(a.unclearMS)"
+                     + " path=\(a.echoPathKnown) far_active=\(a.systemActive)"
+                     + " similarity=\(similarity.map { String(format: "%.2f", $0) } ?? "none") seconds=\(String(format: "%.1f", end - start))")
     }
     private func endOwnTurn() { ownTurnCheck?.cancel(); ownTurnCheck = nil; ownTurn = nil; farEndTexts = [] }
     private func flow(for speaker: Speaker) -> AudioFlowMonitor { speaker == .them ? systemFlow : micFlow }

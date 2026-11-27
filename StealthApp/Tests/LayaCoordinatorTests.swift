@@ -670,13 +670,14 @@ final class LayaCoordinatorTests: XCTestCase {
         app.receiveMockEvent(.speechActivity(true), speaker: .them)
         app.receiveMockEvent(.partialTranscript("Please introduce your"), speaker: .them)
         app.receiveMockEvent(.speechActivity(true), speaker: .you)
-        XCTAssertEqual(app.layaGateStatus, .ownSpeech, "real double talk must take effect immediately")
+        XCTAssertTrue([.ownSpeech, .predicting].contains(app.layaGateStatus), "real double talk is taken as the user at once, without dropping their question")
         final(app, text: "Please introduce your most recent project", id: "them")
         app.receiveMockEvent(.speechActivity(false), speaker: .them)
         app.receiveMockEvent(.speechActivity(false), speaker: .you)
         final(app, text: "Sorry, may I answer the previous one first", id: "you", speaker: .you)
         await pause(1.0)
-        XCTAssertTrue(reasoning.requests.isEmpty, "a real interruption keeps its existing effect")
+        // Talking over the other side no longer retires its question; its score decides.
+        XCTAssertEqual(reasoning.requests.count, 1, "the question the user talked over is still answered")
         XCTAssertTrue(app.transcript.lines.contains { $0.speaker == .you })
         XCTAssertEqual(app.echo.snapshot.ignoredFinals, 0)
         await app.shutdown()
@@ -764,6 +765,30 @@ final class LayaCoordinatorTests: XCTestCase {
         store.commit("你負責哪一部分？", speaker: .them)
         store.ingest(.init(id: "late", speaker: .you, text: "我之前做過一個專案", startMS: 0, endMS: 1000, receivedAt: Date()))
         XCTAssertEqual(store.lines.map(\.content), ["我之前做過一個專案", "你負責哪一部分？"])
+    }
+
+    /// Hardware report: the recognizer revised words and punctuation between the saved preview and
+    /// the final, and each of the user's sentences appeared twice.
+    @MainActor func testRevisedOwnFinalReplacesPreservedPreviewInsteadOfDuplicating() {
+        let cases: [(preview: String, final: String)] = [
+            ("你好，我叫 Kerry，我毕业位于悉尼大学，我是偏计算机和信息技", "你好，我叫 Kerry，我毕位于悉尼大学，我是偏计算机和信息技术"),
+            ("Martricks主要是看赵毁率，然后排序质量我看确认模型改动本身有没有变好。线上呢就看点击率转化率人均",
+             "Martricks主要是看召毁率，然后排序质量，我看确认模型改动本身有没有变好。线上呢就看点击率转化率人均停留和推荐位置。"),
+        ]
+        for (n, item) in cases.enumerated() {
+            let store = TranscriptStore()
+            store.preserveOwnPreview(item.preview)
+            store.commit("如果线上服务的 latency 突然升高，你会怎么排查？", speaker: .them)
+            store.ingest(.init(id: "final-\(n)", speaker: .you, text: item.final, startMS: 0, endMS: 4000, receivedAt: Date()))
+            XCTAssertEqual(store.lines.filter { $0.speaker == .you }.map(\.content), [item.final], "case \(n) duplicated")
+        }
+        // A different sentence after the preview is a new line, and short previews must match whole.
+        let store = TranscriptStore()
+        store.preserveOwnPreview("我之前负责推荐系统")
+        store.ingest(.init(id: "other", speaker: .you, text: "另外一个问题是延迟", startMS: 0, endMS: 1000, receivedAt: Date()))
+        XCTAssertEqual(store.lines.count, 2)
+        XCTAssertFalse(TranscriptStore.settles("好的", into: "好吧我想想"))
+        XCTAssertTrue(TranscriptStore.settles("好的", into: "好的，我来介绍"))
     }
 
     @MainActor func testMixedQuestionAndReplyInOneFinalKeepsOnlyReply() async {
@@ -896,7 +921,7 @@ final class LayaCoordinatorTests: XCTestCase {
         app.receiveMockEvent(.speechActivity(false), speaker: .you)
         final(app, text: "Sorry could I quickly finish answering the previous question about caching", id: "you", speaker: .you)
         await pause(1.0)
-        XCTAssertTrue(reasoning.requests.isEmpty, "a real interruption keeps its effect")
+        XCTAssertEqual(reasoning.requests.count, 1, "talking over the question keeps it; its score decides")
         XCTAssertTrue(app.transcript.lines.contains { $0.speaker == .you })
         XCTAssertEqual(app.echo.snapshot.textOwnConfirms, 1)
         await app.shutdown()
@@ -1353,21 +1378,30 @@ final class LayaCoordinatorTests: XCTestCase {
         var events: [LayaGateEvent] = []
         var dispatched = 0
         let gate = LayaTriggerController(predict: { _, _ in try await Task.sleep(nanoseconds: 300_000_000); return 0.99 },
-                                         onTrigger: { _ in dispatched += 1; return true })
+                                         onTrigger: { _ in dispatched += 1; return true },
+                                         timing: .init(ownSpeechGrace: 0.05))
         gate.onEvent = { events.append($0) }
         gate.configure(enabled: true, threshold: 0.5, cooldown: 0)
-        // Talking over the other side while it is still speaking interrupts its question.
+        // Talking over the other side while it is still speaking keeps its question.
         gate.setSpeaking(true, speaker: .them)
         gate.submit(.init(text: "Please introduce your project", context: "", speaker: .them, isFinal: true, sourceID: "a"))
         await pause(0.1)
         XCTAssertTrue(events.contains(.predictionStarted))
         gate.setSpeaking(true, speaker: .you)
+        XCTAssertTrue(events.contains(.overlapKept))
+        XCTAssertFalse(events.contains(.candidateRetired))
+        gate.setSpeaking(false, speaker: .you)
+        // Talking well after they finished (past the grace period) means you answered it
+        // yourself: that interrupts the question and its judgement in flight.
+        gate.submit(.init(text: "Tell me about a hard bug", context: "", speaker: .them, isFinal: true, sourceID: "b"))
+        gate.setSpeaking(false, speaker: .them)
+        await pause(0.15)
+        events.removeAll()
+        gate.setSpeaking(true, speaker: .you)
         XCTAssertTrue(events.contains(.candidateRetired))
-        XCTAssertTrue(events.contains(.predictionRetired))
         XCTAssertEqual(events.last, .ownSpeech)
-        await pause(0.4)
-        XCTAssertEqual(dispatched, 0)
-        XCTAssertTrue(events.contains(.discarded), "the judgement's late result is discarded, not dispatched")
+        await pause(0.5)
+        XCTAssertLessThanOrEqual(dispatched, 1, "only the question talked over may be answered")
     }
 
     func testRemoteListeningWithoutSystemAudioShowsADegradedNotice() {
@@ -1470,19 +1504,21 @@ final class LayaCoordinatorTests: XCTestCase {
     @MainActor func testOwnSpeechAndManualQuestionInvalidatePendingAutomaticAnswer() async {
         let reasoning = CountingLayaReasoning(), app = make(reasoning)
         await app.start()
-        // You talk over the other side before it has finished.
+        // You talk over the other side before it has finished: its question is kept and answered.
         app.receiveMockEvent(.speechActivity(true), speaker: .them)
         final(app, text: "How does the deployment process work?")
         app.receiveMockEvent(.speechActivity(true), speaker: .you)
         app.receiveMockEvent(.speechActivity(false), speaker: .them)
         await pause()
-        XCTAssertTrue(reasoning.requests.isEmpty)
+        XCTAssertEqual(reasoning.requests.count, 1, "a question you talked over is still answered")
         app.receiveMockEvent(.speechActivity(false), speaker: .you)
+        // A manual question retires a pending automatic one.
         final(app, text: "Please explain the database backup policy.", offset: 4000)
         app.askText("Manual question has priority")
         await pause()
-        XCTAssertEqual(reasoning.requests.count, 1)
+        XCTAssertEqual(reasoning.requests.count, 2)
         XCTAssertEqual(app.suggestion.question, "Manual question has priority")
+        XCTAssertFalse(reasoning.requests.contains { $0.query.question.contains("database backup") }, "the pending automatic question was not retired")
         await app.shutdown()
     }
     @MainActor func testStopResetAndDisableDiscardPendingDecision() async {

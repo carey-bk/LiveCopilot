@@ -66,7 +66,7 @@ extension SettingsView {
                 }
                 Divider()
                 LCSettingsRow(b("Automatically dock to edge", "自动贴边"),
-                              detail: b("When enabled, the window tucks into the right edge and appears on hover. Turn off to drag its header anywhere on your desktop.", "开启后，悬浮窗自动贴靠右侧边缘，悬停时展开。关闭后，可拖动窗口顶部到桌面任意位置。")) {
+                              detail: b("When enabled, the window tucks into the right edge and appears on hover; drag its header to move it up or down. Turn off to drag it anywhere on your desktop.", "开启后，悬浮窗自动贴靠右侧边缘，悬停时展开，可拖动窗口顶部上下移动。关闭后，可拖动到桌面任意位置。")) {
                     LCSwitch(title: b("Automatically dock to edge", "自动贴边"), isOn: $coordinator.settings.overlayEdgeHide)
                         .accessibilityIdentifier("overlay-edge-hide")
                 }

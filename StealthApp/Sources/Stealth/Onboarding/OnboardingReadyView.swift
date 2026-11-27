@@ -178,7 +178,8 @@ private struct OnboardingPracticeView: View {
             }
             Text(coordinator.isMock ? b("Preview response only. No API call is made.", "仅展示示例回答，不调用 API。") : b("Sends only this question; no history or documents. Uses your service's API allowance.", "仅发送本次问题，不附带历史或资料，会产生所选服务的 API 用量。")).font(.caption).foregroundStyle(.secondary)
             if !answer.isEmpty {
-                OnboardingResponsePager(text: answer, language: coordinator.settings.language)
+                // Same cleanup as overlay answers, so the test reply has no "Suggested answer" label.
+                OnboardingResponsePager(text: AnswerCleanup.cleaned(answer, streaming: busy), language: coordinator.settings.language)
                     .frame(height: 170)
                     .accessibilityIdentifier("onboarding-practice-answer")
             }

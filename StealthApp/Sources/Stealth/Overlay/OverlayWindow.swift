@@ -28,7 +28,11 @@ final class OverlayWindow: NSPanel {
     private var hover = OverlayHoverState()
     private var holdUntil: TimeInterval = 0
     private var awaitingFirstPointerEntry = false
-    private var geometryTask: DispatchWorkItem?
+    /// Streaming answers grow the window a line at a time. The frame eases toward the goal
+    /// instead of jumping, and a new goal mid-flight retargets from the current height.
+    private var heightAnimation: Timer?
+    private var heightGoal: CGFloat?
+    private var lastHeightTick: TimeInterval = 0
     private var shadowRefreshWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
     private var transition = UUID()
@@ -152,8 +156,11 @@ final class OverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// Opens at the top right of the display the user is working on: the one under the pointer
+    /// (where the app was just launched from), not whichever display AppKit calls main.
     func positionTopRight() {
-        guard let screen = NSScreen.main else { return }
+        guard let screen = Self.screenUnderPointer ?? NSScreen.main else { return }
+        targetScreen = screen
         let visible = screen.visibleFrame
         let margin: CGFloat = 24
         let origin = NSPoint(
@@ -161,6 +168,28 @@ final class OverlayWindow: NSPanel {
             y: visible.maxY - frame.height - margin
         )
         setFrameOrigin(origin)
+    }
+
+    private static var screenUnderPointer: NSScreen? {
+        let point = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
+    }
+
+    /// The display holding most of the window, whether or not it is on screen.
+    private var screenHoldingFrame: NSScreen? {
+        NSScreen.screens.max { a, b in
+            let x = a.frame.intersection(frame), y = b.frame.intersection(frame)
+            return x.width * x.height < y.width * y.height
+        }
+    }
+
+    /// Moving to another display keeps the window's distance from the top of the screen,
+    /// rather than its absolute height, which could land mid-screen or low on a taller display.
+    private func moveToScreen(_ destination: NSScreen) {
+        guard let origin = screenHoldingFrame ?? displayScreen, origin != destination else { return }
+        let fromTop = max(12, origin.visibleFrame.maxY - frame.maxY)
+        let top = destination.visibleFrame.maxY - min(fromTop, max(12, destination.visibleFrame.height - frame.height))
+        setFrameOrigin(NSPoint(x: frame.minX, y: top - frame.height))
     }
 
     func configure(autoHeight: Bool, edgeHide: Bool) {
@@ -171,7 +200,7 @@ final class OverlayWindow: NSPanel {
             isMovableByWindowBackground = !edgeHide
             hover.reset()
             if edgeHide {
-                targetScreen = screen ?? NSScreen.main
+                targetScreen = screenHoldingFrame ?? NSScreen.main
                 fitHeight(animated: false)
                 tuckAway(animated: false)
                 let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -191,15 +220,17 @@ final class OverlayWindow: NSPanel {
     func contentHeightChanged(_ height: CGFloat) {
         guard height.isFinite, height > 0, abs(desiredHeight - height) > 1 else { return }
         desiredHeight = height
-        // Throttle streaming updates without postponing growth until the stream finishes.
-        guard geometryTask == nil else { return }
-        let task = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.geometryTask = nil
-            if self.autoHeight { self.fitHeight(animated: true) }
-        }
-        geometryTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: task)
+        // Every report only moves the goal; the eased frame follows it smoothly.
+        if autoHeight { fitHeight(animated: true) }
+    }
+
+    /// Whether automatic height will show a window of this total height without clipping, so
+    /// the answers need not scroll to keep the newest line visible while the window grows.
+    func growsToFit(height: CGFloat) -> Bool {
+        guard autoHeight, height.isFinite, let display = displayScreen else { return false }
+        let fitted = OverlayLayout.fitted(frame, height: max(minSize.height, height),
+                                         visible: display.visibleFrame, docked: edgeHide, minimumHeight: minSize.height)
+        return fitted.height >= height - 1
     }
     func minimumContentHeightChanged(_ height: CGFloat) {
         guard height.isFinite, let screen = displayScreen else { return }
@@ -235,6 +266,13 @@ final class OverlayWindow: NSPanel {
         let target = manualHeight ?? (autoHeight ? desiredHeight : frame.height)
         let fitted = OverlayLayout.fitted(frame, height: max(minSize.height, target),
                                          visible: display.visibleFrame, docked: edgeHide, minimumHeight: minSize.height)
+        if animated && isVisible && !edgeHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && abs(fitted.height - frame.height) > 1 {
+            heightGoal = fitted.height
+            startHeightAnimation()
+            return
+        }
+        cancelHeightAnimation()
         guard fitted != frame else { return }
         // Keep the top edge stable. Hidden content can grow without revealing the window.
         // Overlapping NSWindow frame animations can leave the hosting view at an
@@ -242,6 +280,47 @@ final class OverlayWindow: NSPanel {
         setFrame(fitted, display: isVisible)
         contentView?.layoutSubtreeIfNeeded()
         scheduleShadowInvalidation()
+    }
+
+    // NSWindow's own frame animation is disabled under capture exclusion and overlapping
+    // animations desynchronize the hosting view, so each tick applies one atomic frame.
+    private func startHeightAnimation() {
+        guard heightAnimation == nil else { return }
+        lastHeightTick = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stepHeightAnimation() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        heightAnimation = timer
+    }
+
+    func cancelHeightAnimation() {
+        heightAnimation?.invalidate(); heightAnimation = nil
+        heightGoal = nil
+    }
+
+    private func stepHeightAnimation() {
+        guard let goal = heightGoal, let display = displayScreen, isVisible, !edgeHidden else {
+            cancelHeightAnimation(); return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = min(0.05, max(0.001, now - lastHeightTick))
+        lastHeightTick = now
+        // Whole points: AppKit rounds window frames, so finer steps would never land.
+        let next = OverlayLayout.easedHeight(from: frame.height, to: goal, elapsed: dt, scale: 1)
+        let fitted = OverlayLayout.fitted(frame, height: next, visible: display.visibleFrame,
+                                         docked: edgeHide, minimumHeight: minSize.height)
+        // Reached the goal, or the screen edge stopped the window short of it.
+        guard fitted != frame else { cancelHeightAnimation(); return }
+        let before = frame
+        setFrame(fitted, display: true)
+        if frame == before {
+            // AppKit did not take the step (rounding or a constraint): finish in one move.
+            cancelHeightAnimation(); fitHeight(animated: false); return
+        }
+        contentView?.layoutSubtreeIfNeeded()
+        scheduleShadowInvalidation()
+        if abs(frame.height - goal) < 0.5 { cancelHeightAnimation() }
     }
 
     /// Debounce shadow re-rasterization during streaming height growth so WindowServer does not
@@ -264,6 +343,24 @@ final class OverlayWindow: NSPanel {
         fitHeight(animated: false)
     }
 
+    /// A docked window stays on the right edge, but its header still slides it up and down,
+    /// so it can always be moved out of the way or back up from low on the screen.
+    func dragAlongEdge(from event: NSEvent) {
+        cancelHeightAnimation()
+        let original = frame, start = NSEvent.mouseLocation
+        while let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                   until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            if next.type == .leftMouseUp { break }
+            guard let display = displayScreen else { continue }
+            let moved = OverlayLayout.verticallyDragged(original, by: NSEvent.mouseLocation.y - start.y,
+                                                        visible: display.visibleFrame)
+            if moved != frame { setFrame(moved, display: true) }
+        }
+        // Releasing just outside the frame must not tuck the window away immediately.
+        holdUntil = ProcessInfo.processInfo.systemUptime + 1.2
+        fitHeight(animated: false)
+    }
+
     private func pollEdge() {
         let typing = isKeyWindow && (firstResponder as? NSTextView)?.isEditable == true
         updatePointer(NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime,
@@ -275,6 +372,7 @@ final class OverlayWindow: NSPanel {
         if edgeHidden || !isVisible {
             let hit = NSScreen.screens.first { OverlayLayout.atRightEdge(point, screen: $0.frame, visible: $0.visibleFrame) }
             if hover.shouldReveal(atEdge: hit != nil, now: now), let hit {
+                moveToScreen(hit)
                 targetScreen = hit
                 reveal()
             }
@@ -311,7 +409,9 @@ final class OverlayWindow: NSPanel {
         }
     }
 
-    func revealAfterOnboarding() {
+    /// Shows the window and keeps a docked window out until the pointer has reached it once:
+    /// after onboarding, at launch and on a Dock click, the pointer starts somewhere else.
+    func revealUntilVisited() {
         awaitingFirstPointerEntry = true
         reveal()
     }
@@ -344,7 +444,7 @@ final class OverlayWindow: NSPanel {
         inputCaptureProtection?.stop()
         captureGeometryRefresh?.cancel(); captureGeometryRefresh = nil
         edgeTimer?.invalidate(); edgeTimer = nil
-        geometryTask?.cancel(); geometryTask = nil
+        cancelHeightAnimation()
         shadowRefreshWork?.cancel(); shadowRefreshWork = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver); self.screenObserver = nil }
     }

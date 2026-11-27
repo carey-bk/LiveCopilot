@@ -287,24 +287,45 @@ import Foundation
             try expect(h.sink.accepted[0].text == "A distinct follow-up", "manual intervention blocked fresh work")
         }
 
-        try await check("own speech invalidates an in-flight result and stale final replays") {
-            let h = Harness(); defer { h.close() }
-            // Talking over the other side while it is still speaking (talking right after it
-            // stops keeps its question; see the grace-period check).
+        try await check("talking over the other side keeps its question; its score decides once they finish") {
+            // Hardware report: agreeing ("对对", "嗯") as the interviewer finished retired the
+            // question at 0.74 just before it crossed the threshold, and later partials were ignored.
+            let h = Harness(score: 0.95, quiet: 0.03); defer { h.close() }
+            h.controller.setSpeaking(true, speaker: .them)
+            h.controller.submit(input("Can you walk me through your role", final: false))
+            h.controller.setSpeaking(true, speaker: .you)        // you start agreeing mid-question
+            h.controller.submit(input("对对", speaker: .you))
+            h.controller.submit(input("Can you walk me through your role and main contribution", final: false))
+            h.controller.setSpeaking(false, speaker: .them)       // they finish; you keep talking
+            h.controller.submit(input("Can you walk me through your role and main contribution?"))
+            try await until("overlapped question dispatched") { h.sink.attempts.count == 1 }
+            try expect(h.sink.accepted.first?.text == "Can you walk me through your role and main contribution?",
+                       "the question you talked over was not answered")
+            h.controller.setSpeaking(false, speaker: .you)
+            // Low-scoring overlapped speech (small talk) still does not trigger.
+            let quiet = Harness(score: 0.2, quiet: 0.03); defer { quiet.close() }
+            quiet.controller.setSpeaking(true, speaker: .them)
+            quiet.controller.setSpeaking(true, speaker: .you)
+            quiet.controller.setSpeaking(false, speaker: .them)
+            quiet.controller.submit(input("That sounds great"))
+            try await pause(0.15)
+            try expect(quiet.sink.attempts.isEmpty, "a low score triggered because you talked over it")
+        }
+
+        try await check("own speech well after their turn invalidates an in-flight result and stale final replays") {
+            let h = Harness(ownSpeechGrace: 0.02); defer { h.close() }
             h.controller.setSpeaking(true, speaker: .them)
             h.controller.submit(input("Question before my answer"))
             try await until("initial prediction") { h.predictor.calls.count == 1 }
-            h.controller.setSpeaking(true, speaker: .you)
-            h.controller.submit(input("Overlapping external question"))
-            h.predictor.finish(0)
+            h.controller.setSpeaking(false, speaker: .them)
+            try await pause(0.05)                                 // past the grace period
+            h.controller.setSpeaking(true, speaker: .you)         // you answer it yourself
+            h.predictor.finish(0, score: 0.95)
             try await pause(0.06)
             h.controller.setSpeaking(false, speaker: .you)
-            h.controller.setSpeaking(false, speaker: .them)
             h.controller.submit(input("Question before my answer"))
-            h.controller.submit(input("Overlapping external question"))
             try await pause(0.06)
-            try expect(h.sink.attempts.isEmpty && h.sink.decisions.isEmpty && h.predictor.calls.count == 1,
-                       "own speech allowed an old question to trigger")
+            try expect(h.sink.attempts.isEmpty, "own speech allowed an old question to trigger")
             h.predictor.automaticScore = 0.95
             h.controller.submit(input("A later question"))
             try await until("later dispatch") { h.sink.attempts.count == 1 }

@@ -10,6 +10,7 @@ import Carbon.HIToolbox
 ///   ⌃⌥S     → recap the conversation (adjustable in Settings)
 ///   ⌃⌥X     → follow-up question     (adjustable in Settings)
 ///   ⌥H     → show / hide the overlay (adjustable in Settings)
+///   ⌃⌥L     → start / stop listening  (adjustable in Settings)
 @MainActor
 final class HotkeyManager {
     var onError: ((String) -> Void)?
@@ -24,6 +25,7 @@ final class HotkeyManager {
         static let toggleOverlay: UInt32 = 2
         static let recap: UInt32 = 3
         static let followUp: UInt32 = 4
+        static let toggleListening: UInt32 = 5
     }
 
     private func id(for mode: SuggestionMode) -> UInt32 {
@@ -44,6 +46,7 @@ final class HotkeyManager {
     private var enabledModes = SuggestionMode.allCases
     private var onSuggest: ((SuggestionMode) -> Void)?
     private var onToggleOverlay: (() -> Void)?
+    private var onToggleListening: (() -> Void)?
     private var isRecording = false
 
     func setRecording(_ recording: Bool) {
@@ -54,10 +57,12 @@ final class HotkeyManager {
     /// Register all hotkeys from the store. Safe to call again to rebind live.
     func register(store: HotkeyStore,
                   onSuggest: @escaping (SuggestionMode) -> Void,
-                  onToggleOverlay: @escaping () -> Void) {
+                  onToggleOverlay: @escaping () -> Void,
+                  onToggleListening: @escaping () -> Void = {}) {
         self.store = store
         self.onSuggest = onSuggest
         self.onToggleOverlay = onToggleOverlay
+        self.onToggleListening = onToggleListening
         rebuild()
     }
 
@@ -74,7 +79,7 @@ final class HotkeyManager {
     }
 
     private func rebuild() {
-        guard let store, let onSuggest, let onToggleOverlay else { return }
+        guard let store, let onSuggest, let onToggleOverlay, let onToggleListening else { return }
         unregisterAll()
         guard !isRecording else { return }
         installDispatcher()
@@ -90,6 +95,11 @@ final class HotkeyManager {
             keyCode: store.toggleOverlay.keyCode,
             modifiers: store.toggleOverlay.modifiers,
             action: onToggleOverlay)
+        // Listening is independent of which conversation tools are enabled, too.
+        add(id: ID.toggleListening,
+            keyCode: store.toggleListening.keyCode,
+            modifiers: store.toggleListening.modifiers,
+            action: onToggleListening)
         // App-targeted key events can reach a focused nonactivating panel without
         // passing through Carbon's system dispatcher. Consume matching shortcuts
         // here so Option+Space does not insert a nonbreaking space into the query.
@@ -103,6 +113,7 @@ final class HotkeyManager {
         guard let store, event.type == .keyDown else { return false }
         let combo = HotkeyCombo(keyCode: UInt32(event.keyCode), modifiers: HotkeyCombo.carbonModifiers(from: event.modifierFlags))
         let matchedID = combo == store.toggleOverlay ? ID.toggleOverlay
+            : combo == store.toggleListening ? ID.toggleListening
             : enabledModes.first(where: { store.combo(for: $0) == combo }).map { id(for: $0) }
         guard let matchedID, let action = handlers[matchedID] else { return false }
         if !event.isARepeat { action() }

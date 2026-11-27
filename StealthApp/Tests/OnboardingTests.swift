@@ -735,7 +735,7 @@ final class OnboardingTests: XCTestCase {
         let panel = OverlayWindow(rootView: Text("Onboarding handoff"))
         defer { panel.close() }
         panel.configure(autoHeight: true, edgeHide: true)
-        panel.revealAfterOnboarding()
+        panel.revealUntilVisited()
         let now = ProcessInfo.processInfo.systemUptime
         let outside = NSPoint(x: screen.frame.minX + 20, y: screen.visibleFrame.midY)
         panel.updatePointer(outside, now: now + 30, interacting: false)
@@ -746,7 +746,7 @@ final class OnboardingTests: XCTestCase {
         panel.updatePointer(outside, now: now + 62, interacting: false)
         panel.updatePointer(outside, now: now + 64, interacting: false)
         XCTAssertTrue(panel.edgeHidden, "after the first visit, ordinary auto-hide resumes")
-        panel.revealAfterOnboarding()
+        panel.revealUntilVisited()
         panel.tuckAway(animated: false)
         XCTAssertFalse(panel.isVisible, "explicit hide must always take precedence")
     }

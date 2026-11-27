@@ -11,7 +11,11 @@ struct OverlayDragRegion: NSViewRepresentable {
 final class OverlayHeaderDragView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) {
-        guard let overlay = window as? OverlayWindow, !overlay.edgeHide else { return }
-        overlay.performDrag(with: event)
+        guard let overlay = window as? OverlayWindow else { return }
+        if overlay.edgeHide {
+            overlay.dragAlongEdge(from: event)
+        } else {
+            overlay.performDrag(with: event)
+        }
     }
 }

@@ -18,6 +18,11 @@ final class EchoMonitor: @unchecked Sendable {
         var echoMS = 0, ownMS = 0, unclearMS = 0
         /// Of `ownMS`, frames far louder than any replay the far end could produce (see `clearOwnExcessDB`).
         var clearOwnMS = 0
+        /// Of `ownMS`, sustained sound while the far end was silent (see `silentOwnRunFrames`).
+        var silentOwnMS = 0
+        /// Own evidence that replay cannot produce: clearly louder than any replay, or sustained
+        /// sound while the far end was silent. Keeping words that repeat the far end needs this.
+        var reliableOwnMS: Int { clearOwnMS + silentOwnMS }
         /// Any system audio above the activity level near the assessed interval.
         var systemActive = false
         /// No system audio has arrived for a second: there is nothing to compare with.
@@ -92,12 +97,17 @@ final class EchoMonitor: @unchecked Sendable {
     static let highPassHz = 300.0
     static let pathLifetime: TimeInterval = 20
     static let systemActiveDB: Float = -50
-    /// Microphone frames this far above the predicted echo are the user; at most this far, echo.
-    static let ownExcessDB: Float = 4
+    /// Microphone frames this far above the predicted echo are the user; at most `echoExcessDB`,
+    /// echo. A real room spread replayed frames 4–8 dB above the prediction (speaker colouring and
+    /// microphone gain control) with nobody talking, so the user must exceed that.
+    static let ownExcessDB: Float = 8
     /// At least this far above the predicted echo is beyond what room colouring of a replay
     /// reaches; such frames are the user even while the far end talks.
     static let clearOwnExcessDB: Float = 12
     static let echoExcessDB: Float = 2
+    /// Sound while the far end is silent counts as the user only when sustained this many frames
+    /// (120 ms): clicks and knocks in the room are shorter than a syllable.
+    static let silentOwnRunFrames = 6
     static let reverb = 0.4
     static let reverbDecayDBPerSecond: Float = 75
 
@@ -321,17 +331,34 @@ final class EchoMonitor: @unchecked Sendable {
             result.echoPathKnown = path.map { now - $0.updatedAt < EchoMonitor.pathLifetime } ?? false
             let end = present ? min(requestedEnd, latest ?? requestedEnd) : requestedEnd
             let frameMS = Int(EchoMonitor.frameSeconds * 1000)
-            for frame in micFrames where frame.time >= start && frame.time <= end {
+            let sustained = sustainedSilentOwn()
+            for (index, frame) in micFrames.enumerated() where frame.time >= start && frame.time <= end {
                 switch frame.verdict {
                 case .echo: result.echoMS += frameMS
+                case .own where frame.farEndSilent && !sustained.contains(index):
+                    // A short sound with the far end silent: a click or knock, not evidence of speech.
+                    result.unclearMS += frameMS
                 case .own:
                     result.ownMS += frameMS
+                    if frame.farEndSilent { result.silentOwnMS += frameMS }
                     if (frame.excess ?? 0) >= EchoMonitor.clearOwnExcessDB { result.clearOwnMS += frameMS }
                 case .unclear: result.unclearMS += frameMS
                 case nil: break
                 }
             }
             result.systemActive = systemFrames.contains { $0.time >= start - 0.5 && $0.time <= end && $0.db > EchoMonitor.systemActiveDB }
+            return result
+        }
+
+        /// Indices of far-end-silent own frames in runs of at least `silentOwnRunFrames`
+        /// consecutive frames (a frame below speech level ends a run).
+        func sustainedSilentOwn() -> Set<Int> {
+            var result = Set<Int>(), run: [Int] = []
+            func flush() { if run.count >= EchoMonitor.silentOwnRunFrames { result.formUnion(run) }; run = [] }
+            for (index, frame) in micFrames.enumerated() {
+                if frame.verdict == .own && frame.farEndSilent { run.append(index) } else { flush() }
+            }
+            flush()
             return result
         }
 

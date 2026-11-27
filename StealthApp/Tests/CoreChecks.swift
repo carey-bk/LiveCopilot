@@ -138,6 +138,39 @@ enum CoreChecks {
             let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(manual))
             try expect(restored == manual, "manual window preferences lost")
         }
+        try check("answers drop a leading 'Suggested answer' label in any form, including while streaming") {
+            let body = "我刚才提到的那个项目，我想再具体展开一点。"
+            for label in ["Suggested answer（建议回答）", "Suggested answer (建议回答)", "## Suggested answer", "**建议回答：**", "可以这样说：", "Suggested answer"] {
+                try expect(AnswerCleanup.cleaned(label + "\n\n" + body, streaming: false) == body, "kept label: \(label)")
+                try expect(AnswerCleanup.cleaned(label + "\n" + body, streaming: true) == body, "kept label while streaming: \(label)")
+            }
+            try expect(AnswerCleanup.cleaned("Suggested ans", streaming: true).isEmpty, "partial label flashed")
+            try expect(AnswerCleanup.cleaned("Suggested answer（建", streaming: true).isEmpty, "partial translated label flashed")
+            try expect(AnswerCleanup.cleaned("可以先", streaming: true) == "可以先", "ordinary opening hidden")
+            try expect(AnswerCleanup.cleaned("Answer the question first.\nThen explain.", streaming: false).hasPrefix("Answer the question"), "real sentence removed")
+            try expect(AnswerCleanup.cleaned(body + "\n## Evidence & notes\nA claim [S1].", streaming: false).contains("Evidence & notes"), "evidence heading removed")
+            let sections = SuggestionParser.sections("Suggested answer（建议回答）\n" + body)
+            try expect(sections.count == 1 && sections[0].content == body, "parser rendered the label as text")
+            let request = AnswerRequest(query: .init(question: "q", semantic: "", lexical: ""), conversation: "", scenario: .interview, sources: [])
+            try expect(!request.instructions.contains("'Suggested answer' heading"), "prompt still asks for the label")
+        }
+        try check("overlay height eases to its goal on whole pixels and docked drags stay on screen") {
+            var height: CGFloat = 400, frames = 0
+            while height != 520 && frames < 100 {
+                let next = OverlayLayout.easedHeight(from: height, to: 520, elapsed: 1.0 / 60, scale: 1)
+                try expect(next > height && next <= 520 && next.rounded() == next, "ease overshot or left whole points")
+                height = next; frames += 1
+            }
+            try expect(height == 520 && frames > 6 && frames < 40, "ease took \(frames) frames")
+            try expect(OverlayLayout.easedHeight(from: 520, to: 400, elapsed: 1, scale: 2) == 400, "long frame did not land")
+            try expect(OverlayLayout.easedHeight(from: 500, to: 400, elapsed: 1.0 / 60, scale: 2) < 500, "shrink did not move")
+            let visible = CGRect(x: 0, y: 0, width: 1440, height: 860)
+            let docked = CGRect(x: 948, y: 100, width: 480, height: 500)
+            let up = OverlayLayout.verticallyDragged(docked, by: 900, visible: visible)
+            try expect(up.minX == docked.minX && up.maxY == visible.maxY - 12 && up.size == docked.size, "docked drag escaped the top")
+            let down = OverlayLayout.verticallyDragged(docked, by: -900, visible: visible)
+            try expect(down.minY == 12 && down.minX == docked.minX, "docked drag escaped the bottom")
+        }
         try check("overlay growth preserves top and width and stays within each display") {
             let display = CGRect(x: -1440, y: -200, width: 1440, height: 860)
             let small = CGRect(x: -510, y: 350, width: 480, height: 280)
@@ -638,6 +671,43 @@ enum CoreChecks {
             _ = learned.assess(from: 100, to: 106, now: 106.5)
             let lag = learned.snapshot.pathLagMS ?? -1
             try expect(abs(lag - 120) <= 40 && learned.snapshot.heldTurns == 0, "loudspeaker delay not learned: \(lag) ms")
+        }
+        try check("speaker echo: coloured replay, room clicks and a long pause never become the user's speech") {
+            let rate = 16000.0, far = SyntheticTalk.speech(seed: 21, seconds: 6)
+            let echoOnly = SyntheticTalk.echo(far, delay: 0.12, gain: 0.1, count: far.count)
+            func monitor(system: [Float], mic: [Float]) -> EchoMonitor {
+                let m = EchoMonitor(); m.begin(sampleRate: rate)
+                SyntheticTalk.feed(m, system: system, mic: mic, base: 100)
+                return m
+            }
+            // Stretches of replay 8 dB louder (speaker colouring, mic gain control) land 4–8 dB above
+            // the prediction: not own evidence. (A 4 dB margin credited 660 ms of this to the user.)
+            var coloured = echoOnly
+            for start in stride(from: Int(1.0 * rate), to: coloured.count, by: Int(0.4 * rate)) {
+                for i in start..<min(coloured.count, start + Int(0.12 * rate)) { coloured[i] *= 2.5 }
+            }
+            let colouredReplay = monitor(system: far, mic: coloured).assess(from: 100.5, to: 105.5, now: 106.5)
+            try expect(colouredReplay.ownMS < EchoMonitor.ownEvidenceMS && !colouredReplay.isOwn, "coloured replay produced own evidence \(colouredReplay)")
+            // Knocks and clicks while the far end is silent are not speech.
+            let silent = [Float](repeating: 0, count: far.count)
+            var clicks = [Float](repeating: 0, count: far.count)
+            for at in stride(from: 1.0, to: 5.5, by: 0.4) {
+                for i in 0..<Int(0.06 * rate) { clicks[Int(at * rate) + i] = 0.3 * Float(sin(Double(i) * 0.9)) * Float(1 - Double(i) / (0.06 * rate)) }
+            }
+            let knocks = monitor(system: silent, mic: clicks).assess(from: 100.5, to: 105.5, now: 106)
+            try expect(!knocks.isOwn && knocks.silentOwnMS == 0, "room clicks with a silent far end counted as speech \(knocks)")
+            try expect(monitor(system: silent, mic: far).assess(from: 100.5, to: 105.5, now: 106).reliableOwnMS >= EchoMonitor.ownEvidenceMS,
+                       "sustained speech with a silent far end lost its reliable own evidence")
+            // After a 30 s pause (the user answering) the next question's replay is judged against
+            // the room's path from its first frames.
+            let m = EchoMonitor(); m.begin(sampleRate: rate)
+            SyntheticTalk.feed(m, system: far, mic: echoOnly, base: 100)
+            _ = m.assess(from: 100, to: 106, now: 106.2)
+            let pause = [Float](repeating: 0, count: Int(30 * rate))
+            SyntheticTalk.feed(m, system: pause, mic: pause, base: 106)
+            SyntheticTalk.feed(m, system: far, mic: echoOnly, base: 136)
+            let next = m.assess(from: 136.05, to: 136.35, now: 136.35)
+            try expect(next.echoPathKnown && !next.isOwn, "path forgotten after a pause, next question's replay \(next)")
         }
         try check("recognition stats measure final lag on the audio timeline and name overflow causes") {
             var stats = RecognitionStats()

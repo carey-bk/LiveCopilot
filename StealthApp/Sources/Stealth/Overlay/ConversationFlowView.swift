@@ -21,6 +21,10 @@ private final class ConversationScrollController {
     private var pendingScroll: DispatchWorkItem?
     private var lastScrollAt: TimeInterval = 0
 
+    /// False while the window is still growing to show everything: scrolling then would push
+    /// the top of the answer out of view, only for it to return once the window catches up.
+    var needsScrolling: () -> Bool = { true }
+
     func scheduleScrollToBottom(proxy: ScrollViewProxy) {
         guard state.followsLatest else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -29,7 +33,7 @@ private final class ConversationScrollController {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingScroll = nil
-            guard self.state.followsLatest else { return }
+            guard self.state.followsLatest, self.needsScrolling() else { return }
             self.lastScrollAt = ProcessInfo.processInfo.systemUptime
             proxy.scrollTo("conversation-bottom", anchor: .bottom)
         }
@@ -53,14 +57,21 @@ struct ConversationFlowView: View {
     @ObservedObject var coordinator: AppCoordinator
     let fontSize: CGFloat
     var onContentHeight: (CGFloat) -> Void = { _ in }
+    /// Whether the content overflows what the window will show; see ConversationScrollController.
+    var needsScrolling: () -> Bool = { true }
     @State private var scrollController = ConversationScrollController()
     @State private var followsLatest = true
     @State private var hasNewAnswer = false
+    /// Matches OverlayView's outer padding.
+    static let edgeInset: CGFloat = 14
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, coordinator.settings.language) }
     var body: some View {
+        let _ = (scrollController.needsScrolling = needsScrolling)
         ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
-                LCScrollView {
+                // The list runs under the window's 14 pt side padding so its scroller sits at the
+                // window edge; the content keeps that padding as an inset.
+                LCScrollView(horizontalInset: Self.edgeInset, slimScroller: true) {
                     // Not LazyVStack: lazy placement re-estimates offscreen answer heights and,
                     // with a long, selectable answer history, could keep re-running layout inside
                     // one SwiftUI update (2.10 froze the main thread for minutes). A session holds
@@ -98,10 +109,11 @@ struct ConversationFlowView: View {
                         proxy.scrollTo("conversation-bottom", anchor: .bottom)
                     } label: {
                         ConversationJumpLabel(title: hasNewAnswer ? b("New answer · Jump to latest", "有新回答 · 跳到最新") : b("Jump to latest", "回到最新"))
-                    }.buttonStyle(.plain).padding(.trailing, 18).padding(.bottom, 10)
+                    }.buttonStyle(.plain).padding(.trailing, 18 + Self.edgeInset).padding(.bottom, 10)
                         .accessibilityIdentifier("jump-to-latest")
                 }
             }
+            .padding(.horizontal, -Self.edgeInset)
             .onPreferenceChange(ConversationContentHeightKey.self, perform: onContentHeight)
             // The empty state reads from the top; bottom-anchoring it would cut off its title.
             .onAppear { if !coordinator.answers.isEmpty { scrollController.scheduleScrollToBottom(proxy: proxy) } }

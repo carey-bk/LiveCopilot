@@ -658,19 +658,23 @@ struct LCScrollView<Content: View>: View {
     /// Padding inside the scrolled content. Use it instead of padding the scroll view, so the
     /// scroll bar stays at the outer edge and does not cover the content.
     var horizontalInset: CGFloat = 0
+    /// The thinnest overlay scroller, for the floating window's answer list.
+    var slimScroller = false
     @ViewBuilder var content: () -> Content
     var body: some View {
-        ScrollView(axes) { content().padding(.horizontal, horizontalInset).background(OverlayScrollerProbe()) }
+        ScrollView(axes) { content().padding(.horizontal, horizontalInset).background(OverlayScrollerProbe(slim: slimScroller)) }
     }
 }
 
 /// Finds the enclosing NSScrollView and keeps it on the overlay scroller style, including after
 /// the system preference changes when a mouse is connected or removed.
 private struct OverlayScrollerProbe: NSViewRepresentable {
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+    var slim = false
+    func makeNSView(context: Context) -> Probe { let probe = Probe(); probe.slim = slim; return probe }
+    func updateNSView(_ view: Probe, context: Context) { view.slim = slim; view.apply() }
 
     final class Probe: NSView {
+        var slim = false
         private var observer: NSObjectProtocol?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
@@ -685,9 +689,13 @@ private struct OverlayScrollerProbe: NSViewRepresentable {
             }
         }
         func apply() {
-            guard let scrollView = enclosingScrollView, scrollView.scrollerStyle != .overlay else { return }
-            scrollView.scrollerStyle = .overlay
-            scrollView.autohidesScrollers = true
+            guard let scrollView = enclosingScrollView else { return }
+            if scrollView.scrollerStyle != .overlay {
+                scrollView.scrollerStyle = .overlay
+                scrollView.autohidesScrollers = true
+            }
+            let size: NSControl.ControlSize = slim ? .mini : .regular
+            if let scroller = scrollView.verticalScroller, scroller.controlSize != size { scroller.controlSize = size }
         }
         deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
     }

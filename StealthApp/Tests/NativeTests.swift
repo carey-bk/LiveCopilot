@@ -828,6 +828,45 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(HotkeyStore(defaults: defaults).toggleOverlay, HotkeyStore.defaultToggleOverlay)
         XCTAssertEqual(restarted.combo(for: .reply), customReply)
     }
+    @MainActor func testListeningShortcutPersistsDispatchesAndRejectsConflicts() throws {
+        let suite = "LiveCopilot-Listening-Key-Test-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HotkeyStore(defaults: defaults)
+        XCTAssertEqual(store.toggleListening, HotkeyStore.defaultToggleListening)
+        XCTAssertFalse(store.setToggleListening(store.toggleOverlay))
+        XCTAssertFalse(store.setToggleListening(store.combo(for: .reply)))
+        XCTAssertFalse(store.setToggleOverlay(store.toggleListening))
+        XCTAssertFalse(store.set(store.toggleListening, for: .recap))
+        let custom = HotkeyCombo(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(optionKey))
+        XCTAssertTrue(store.setToggleListening(custom))
+        XCTAssertEqual(HotkeyStore(defaults: defaults).toggleListening, custom)
+
+        let manager = HotkeyManager()
+        var listening = 0, overlay = 0
+        manager.register(store: store, onSuggest: { _ in XCTFail("No suggestion expected") },
+                         onToggleOverlay: { overlay += 1 }, onToggleListening: { listening += 1 })
+        defer { manager.unregisterAll() }
+        manager.setEnabledModes([])
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option, timestamp: 0,
+                                     windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                     isARepeat: false, keyCode: UInt16(kVK_ANSI_K))!
+        XCTAssertTrue(manager.handleOverlayKey(event))
+        XCTAssertEqual(listening, 1); XCTAssertEqual(overlay, 0)
+        XCTAssertTrue(store.resetToggleListening())
+        XCTAssertEqual(HotkeyStore(defaults: defaults).toggleListening, HotkeyStore.defaultToggleListening)
+    }
+    @MainActor func testLayaMeterHoldsThenFallsToZero() async throws {
+        let meter = LayaMeterStore(hold: 0.05)
+        meter.record(0.92)
+        XCTAssertEqual(meter.score, 0.92)
+        meter.record(1.7)
+        XCTAssertEqual(meter.score, 1)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(meter.score, 0)
+        meter.record(0.4); meter.reset()
+        XCTAssertEqual(meter.score, 0)
+    }
     @MainActor func testOverlayShortcutReloadRecordingAndDisabledTools() {
         let suite = "LiveCopilot-Overlay-Dispatch-Test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

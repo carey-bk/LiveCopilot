@@ -11,6 +11,8 @@ enum LayaGateEvent: String, CaseIterable, Sendable {
     case echoHeld, echoIgnored
     /// What an interruption retired: a pending question, and/or a question-judgement in flight.
     case candidateRetired, predictionRetired
+    /// You talked over the other side; their question stays pending.
+    case overlapKept
 
     func label(_ language: AppLanguage) -> String {
         let pair: (String, String)
@@ -211,10 +213,14 @@ struct LayaTriggerInput: Equatable, Sendable {
         if input.speaker == .you { ownTranscript(); return }
         let now0 = Self.now
         let tolerated = ownToleranceUntil.map { now0 <= $0 } ?? false
-        // Preserve stale replay protection. Only a distinct committed ASR event can
-        // distinguish a genuinely repeated question from the suppressed old delivery.
-        // Their question finishing just as you start talking is still accepted.
-        guard !speaking.contains(.you) || (tolerated && input.isFinal) else {
+        // Talking over the other side (agreeing, "嗯", starting to answer) does not end their turn:
+        // their words keep being scored while they speak. Their question finishing just as you
+        // start talking is accepted too. Preserve stale replay protection for the rest: only a
+        // distinct committed ASR event can distinguish a genuinely repeated question.
+        guard !speaking.contains(.you) || otherSideSpeaking || (tolerated && input.isFinal) else {
+            // A late revision inside the tolerance window is skipped, not remembered, so the
+            // final it precedes is still accepted.
+            if tolerated { wait(.ownSpeech); return }
             if input.isFinal, let sourceID = input.sourceID {
                 suppressedSources[key] = sourceID
                 if suppressedSources.count > 128, let oldest = suppressedSources.keys.first { suppressedSources.removeValue(forKey: oldest) }
@@ -239,7 +245,7 @@ struct LayaTriggerInput: Equatable, Sendable {
                                       expiresAt: current.expiresAt,
                                       finalAt: current.finalAt ?? (input.isFinal ? now : nil),
                                       deferred: current.deferred, trace: current.trace,
-                                      allowOwnSpeech: current.allowOwnSpeech || (speaking.contains(.you) && tolerated))
+                                      allowOwnSpeech: current.allowOwnSpeech || (speaking.contains(.you) && (tolerated || otherSideSpeaking)))
                 if input.isFinal && !current.input.isFinal {
                     candidate?.trace.mark(.asrStable, at: now)
                     if let trace = candidate?.trace { onTrace?(trace, .asrStable) }
@@ -274,7 +280,7 @@ struct LayaTriggerInput: Equatable, Sendable {
         candidate = Candidate(id: nextID, key: key, input: input,
                               expiresAt: now + timing.expiry, finalAt: input.isFinal ? now : nil,
                               trace: PipelineTrace(origin: min(now, lastSpeechEndAt ?? now)),
-                              allowOwnSpeech: speaking.contains(.you) && tolerated)
+                              allowOwnSpeech: speaking.contains(.you) && (tolerated || otherSideSpeaking))
         if input.isFinal {
             candidate?.trace.mark(.asrStable, at: now)
             if let trace = candidate?.trace { onTrace?(trace, .asrStable) }
@@ -296,9 +302,23 @@ struct LayaTriggerInput: Equatable, Sendable {
         else { changed = speaking.remove(speaker) != nil }
         guard changed else { return }
         if active { lastSpeechEndAt = nil }
-        if !active, speaker != .you { otherSpeechEndAt = Self.now }
+        if !active, speaker != .you {
+            otherSpeechEndAt = Self.now
+            // They finished while you were talking over them: their final transcript, which
+            // arrives a little later, is still their question.
+            if speaking.contains(.you) {
+                ownToleranceUntil = Self.now + timing.ownSpeechGrace + Self.finalTranscriptLag
+                candidate?.allowOwnSpeech = true
+            }
+        }
         if active, speaker == .you {
-            if let until = toleranceUntil() {
+            if otherSideSpeaking {
+                // Talking over them (agreeing, a filler, starting early) keeps their question;
+                // whether it needs an answer is left to its score once they finish.
+                candidate?.allowOwnSpeech = true
+                onEvent?(.overlapKept)
+                wait(.ownSpeech)
+            } else if let until = toleranceUntil() {
                 // Right after their question: a filler or the start of an answer keeps it alive.
                 ownToleranceUntil = until
                 candidate?.allowOwnSpeech = true
@@ -347,6 +367,7 @@ struct LayaTriggerInput: Equatable, Sendable {
     /// Your own words were transcribed. Right after the other side's question they do not
     /// cancel it; later they mean you are answering by yourself.
     func ownTranscript() {
+        if otherSideSpeaking { candidate?.allowOwnSpeech = true; wait(.ownTranscript); return }
         if candidate?.allowOwnSpeech == true || (ownToleranceUntil.map { Self.now <= $0 } ?? false) {
             wait(.ownTranscript); return
         }
@@ -369,6 +390,7 @@ struct LayaTriggerInput: Equatable, Sendable {
               Self.now - reference <= timing.ownSpeechGrace else { return nil }
         return reference + timing.ownSpeechGrace + Self.finalTranscriptLag
     }
+    private var otherSideSpeaking: Bool { speaking.contains { $0 != .you } }
     /// You talking blocks this candidate unless it was allowed to continue.
     private func ownSpeechBlocks(_ current: Candidate?) -> Bool {
         speaking.contains(.you) && current?.allowOwnSpeech != true
@@ -577,5 +599,33 @@ struct LayaTriggerInput: Equatable, Sendable {
             candidate?.deferred = true
             wait(.busy)
         }
+    }
+}
+
+/// The latest response-needed score for the overlay's threshold meter. Kept apart from the
+/// coordinator so a new score redraws only the meter. A score holds briefly, then falls to zero.
+@MainActor final class LayaMeterStore: ObservableObject {
+    @Published private(set) var score: Double = 0
+    private var decay: Task<Void, Never>?
+    let hold: TimeInterval
+
+    init(hold: TimeInterval = 2.5) { self.hold = hold }
+
+    func record(_ value: Double) {
+        guard value.isFinite else { return }
+        let clamped = min(1, max(0, value))
+        if score != clamped { score = clamped }
+        decay?.cancel()
+        let delay = UInt64(max(0, hold) * 1_000_000_000)
+        decay = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            self?.score = 0
+        }
+    }
+
+    func reset() {
+        decay?.cancel(); decay = nil
+        if score != 0 { score = 0 }
     }
 }

@@ -47,28 +47,38 @@ struct OverlayView: View {
     var demonstrationAnswer: AppCoordinator.AnswerRecord?
     var onContentHeight: (CGFloat) -> Void
     var onMinimumHeight: (CGFloat) -> Void
-    init(coordinator: AppCoordinator, demonstrationAnswer: AppCoordinator.AnswerRecord? = nil, transcriptPreferences: UserDefaults = .standard, onContentHeight: @escaping (CGFloat) -> Void = { _ in }, onMinimumHeight: @escaping (CGFloat) -> Void = { _ in }) {
+    var growsToFit: (CGFloat) -> Bool
+    init(coordinator: AppCoordinator, demonstrationAnswer: AppCoordinator.AnswerRecord? = nil, transcriptPreferences: UserDefaults = .standard, onContentHeight: @escaping (CGFloat) -> Void = { _ in }, onMinimumHeight: @escaping (CGFloat) -> Void = { _ in }, growsToFit: @escaping (CGFloat) -> Bool = { _ in false }) {
         _transcriptCollapsed = AppStorage(wrappedValue: false, "overlayTranscriptCollapsed", store: transcriptPreferences)
         _answerOnly = AppStorage(wrappedValue: false, "overlayAnswerOnly", store: transcriptPreferences)
         self.demonstrationAnswer = demonstrationAnswer
         self.coordinator = coordinator; translation = coordinator.translation; transcript = coordinator.transcript; hotkeys = coordinator.hotkeys
         onboarding = coordinator.onboarding
         self.onContentHeight = onContentHeight; self.onMinimumHeight = onMinimumHeight
+        self.growsToFit = growsToFit
     }
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, coordinator.settings.language) }
     private func t(_ text: String) -> String { L10n.text(text, language: coordinator.settings.language) }
     private var transcriptSize: CGFloat { OverlayTypography.clamped(coordinator.settings.transcriptFontSize, fallback: 12) }
     private var answerSize: CGFloat { OverlayTypography.clamped(coordinator.settings.answerFontSize, fallback: 14) }
     private var speakerWidth: CGFloat { max(36, transcriptSize * 3.2) } // fits "Them" in its pill at every text size
+    private static let minimumAnswerHeight: CGFloat = 92
+    /// Window height that shows every answer: chrome, inter-pane spacing, outer padding.
+    private var fittingHeight: CGFloat {
+        layoutMetrics.chromeHeight + 10 + 28 + max(Self.minimumAnswerHeight, layoutMetrics.answerContentHeight)
+    }
     private func reportSize() {
         // Only the answer viewport grows. The voice area and composer keep
         // their position relative to the window's stable top edge.
-        let fixedHeight = layoutMetrics.chromeHeight + 10 + 28 // inter-pane spacing and outer padding
-        // Enough for the empty state or two lines of an answer, so live controls can never
-        // squeeze the answers out of view.
-        let minimumAnswer: CGFloat = 92
-        onMinimumHeight(fixedHeight + minimumAnswer)
-        onContentHeight(fixedHeight + max(minimumAnswer, layoutMetrics.answerContentHeight))
+        // The minimum is enough for the empty state or two lines of an answer, so live
+        // controls can never squeeze the answers out of view.
+        onMinimumHeight(layoutMetrics.chromeHeight + 10 + 28 + Self.minimumAnswerHeight)
+        onContentHeight(fittingHeight)
+    }
+    /// The answer list only needs to scroll once the window cannot grow to show all of it.
+    /// (Content measurements are clamped at 1200 pt, so beyond that it always scrolls.)
+    private func answersNeedScrolling() -> Bool {
+        layoutMetrics.answerContentHeight >= 1199 || !growsToFit(fittingHeight)
     }
     var body: some View {
         GeometryReader { geometry in
@@ -92,7 +102,7 @@ struct OverlayView: View {
                     guard clamped.isFinite, clamped > 0, abs(clamped - layoutMetrics.answerContentHeight) > 0.5 else { return }
                     layoutMetrics.answerContentHeight = clamped
                     reportSize()
-                })
+                }, needsScrolling: answersNeedScrolling)
                 .frame(maxHeight: .infinity)
                 }
 
@@ -223,10 +233,8 @@ struct OverlayView: View {
     @ViewBuilder private var actions: some View {
         if answerOnly {
             ViewThatFits(in: .horizontal) {
-                actionRow(.titleAndIcon)
-                actionRow(.titleOnly)
-                actionRow(.titleOnly, compactToggle: true)
-                actionRow(.iconOnly, compactToggle: true)
+                compactActionRow(labeledToggle: true)
+                compactActionRow(labeledToggle: false)
             }
             // Outer padding supplies another 14 pt of clearance from the resize corner.
             .padding(.trailing, OverlayResizeView.corner / 2)
@@ -239,7 +247,7 @@ struct OverlayView: View {
         }
     }
 
-    private func actionRow<Style: LabelStyle>(_ style: Style, compactToggle: Bool = false) -> some View {
+    private func actionRow<Style: LabelStyle>(_ style: Style) -> some View {
         HStack(spacing: 6) {
             ForEach(coordinator.settings.enabledSuggestionModes) { mode in
                 Button { coordinator.requestSuggestion(mode: mode) } label: {
@@ -257,33 +265,88 @@ struct OverlayView: View {
                 .accessibilityIdentifier("action-" + mode.rawValue)
                 .onboardingHighlight((onboarding.visibleTip == .answer && mode == .reply) || (onboarding.visibleTip == .tools && mode != .reply))
             }
-            if answerOnly {
-                // Answers-only mode has no header or status row: listening and the live
-                // meters ride along in this row.
-                listenButton.padding(.leading, 2)
-                if coordinator.isRunning {
-                    LiveLevelsView(levels: coordinator.levels, mode: coordinator.settings.mode,
-                                   micEnabled: coordinator.micEnabled, language: coordinator.settings.language)
-                        .padding(.leading, 4)
-                        .transition(.opacity)
-                }
-                Spacer(minLength: 4).overlay { OverlayDragRegion() }
-                layoutToggle(iconOnly: compactToggle).fixedSize()
-                hideButton.buttonStyle(LCIconButtonStyle(size: 24)).foregroundStyle(.secondary)
-            } else {
-                Spacer(minLength: 4)
-                // Always present so the row does not shift when listening starts or stops.
-                Toggle(t("Auto"), isOn: $coordinator.settings.automaticSuggestions)
-                    .font(.caption2).toggleStyle(OverlaySwitchStyle())
-                    .help(b("Suggest answers automatically while listening", "监听时自动生成回答建议"))
-                    .accessibilityIdentifier("automatic-suggestions")
-                    .fixedSize()
-                    .onboardingHighlight(onboarding.visibleTip == .tools)
-                    .padding(.trailing, 4)
-                knowledgeModeMenu.onboardingHighlight(onboarding.visibleTip == .tools)
-            }
+            Spacer(minLength: 4)
+            // Always present so the row does not shift when listening starts or stops.
+            autoAnswerMenu
+                .onboardingHighlight(onboarding.visibleTip == .tools)
+                .padding(.trailing, 2)
+            knowledgeModeMenu.onboardingHighlight(onboarding.visibleTip == .tools)
         }
         .lcAnimation(LC.Motion.quick, value: coordinator.isRunning)
+    }
+    /// Answers-only mode has no header or status row. The logo and the empty middle of this
+    /// row move the window; tools and listening are round icon buttons with tooltips.
+    private func compactActionRow(labeledToggle: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(nsImage: AppBrandTitle.icon).resizable().interpolation(.high)
+                .aspectRatio(contentMode: .fit).frame(width: 22, height: 22)
+                .padding(3)
+                .overlay { OverlayDragRegion() }
+                .help(coordinator.settings.overlayEdgeHide
+                      ? b("Drag to move the window up or down", "拖动可上下移动窗口")
+                      : b("Drag to move the window", "拖动移动窗口"))
+                .accessibilityLabel("LiveCopilot")
+                .padding(.trailing, 2)
+            ForEach(coordinator.settings.enabledSuggestionModes) { mode in
+                Button { coordinator.requestSuggestion(mode: mode) } label: {
+                    Image(systemName: mode.systemImage).font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(mode == .reply ? LC.accent : Color.primary)
+                        .frame(width: 28, height: 28)
+                        .background(mode == .reply ? LC.accent.opacity(0.12) : LC.fill, in: Circle())
+                        .overlay(Circle().strokeBorder(mode == .reply ? LC.accent.opacity(0.22) : LC.hairline))
+                        .contentShape(Circle())
+                        .lcHoverable(radius: 14)
+                }
+                .buttonStyle(.plain)
+                .help(t(mode.label) + " · " + hotkeys.combo(for: mode).display)
+                .accessibilityLabel(t(mode.label))
+                .accessibilityIdentifier("action-" + mode.rawValue)
+                .onboardingHighlight((onboarding.visibleTip == .answer && mode == .reply) || (onboarding.visibleTip == .tools && mode != .reply))
+            }
+            compactListenButton.padding(.leading, 2)
+            if coordinator.isRunning {
+                LiveLevelsView(levels: coordinator.levels, mode: coordinator.settings.mode,
+                               micEnabled: coordinator.micEnabled, language: coordinator.settings.language)
+                    .padding(.leading, 4)
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 8)
+                .frame(maxHeight: .infinity)
+                .overlay { OverlayDragRegion() }
+            layoutToggle(iconOnly: !labeledToggle).fixedSize()
+            hideButton.buttonStyle(LCIconButtonStyle(size: 24)).foregroundStyle(.secondary)
+        }
+        .lcAnimation(LC.Motion.quick, value: coordinator.isRunning)
+    }
+    /// Play / pause as a round button, for answers-only mode.
+    private var compactListenButton: some View {
+        let running = coordinator.isRunning
+        let title = t(running ? "Stop listening" : "Start listening")
+        return Button { Task { await coordinator.toggle() } } label: {
+            ZStack {
+                if running { Circle().fill(LC.danger.opacity(0.13)) }
+                else { Circle().fill(LC.brandGradient).shadow(color: LC.accent.opacity(0.3), radius: 4, y: 1) }
+                if coordinator.isTransitioning {
+                    LCSpinner(size: 10, color: running ? LC.danger : .white)
+                } else {
+                    Image(systemName: running ? "pause.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .offset(x: running ? 0 : 1) // optical centering of the triangle
+                        .foregroundStyle(running ? LC.danger : Color.white)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .frame(width: 28, height: 28)
+            .contentShape(Circle())
+            .lcAnimation(LC.Motion.standard, value: running)
+            .lcAnimation(LC.Motion.quick, value: coordinator.isTransitioning)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(!coordinator.isTransitioning)
+        .help(title + " · " + hotkeys.toggleListening.display)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("overlay-toggle-listening")
+        .onboardingHighlight((onboarding.visibleTip == .start && !onboarding.state.prefersTyping) || onboarding.visibleTip == .window)
     }
     private var knowledgeModeMenu: some View {
         Menu {
@@ -406,6 +469,40 @@ struct OverlayView: View {
         .accessibilityIdentifier("conversation-context")
         .lcAnimation(LC.Motion.quick, value: included)
     }
+    /// Automatic answers: a dial that reads how clearly the latest speech asks for an answer.
+    /// Clicking it offers On / Off, replacing the former switch.
+    private var autoAnswerMenu: some View {
+        let on = coordinator.settings.automaticSuggestions
+        return Menu {
+            Picker(b("Automatic answers", "自动回答"), selection: $coordinator.settings.automaticSuggestions) {
+                Text(b("On", "开启")).tag(true)
+                Text(b("Off", "关闭")).tag(false)
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 7) {
+                AutoAnswerGauge(meter: coordinator.layaMeter, levels: coordinator.levels,
+                                threshold: coordinator.settings.layaThreshold,
+                                enabled: on, live: autoAnswerMeterActive, mode: coordinator.settings.mode)
+                Text(b("Auto", "自动")).font(.caption)
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
+            }
+            .padding(.horizontal, 6).frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help(on
+              ? b("Automatic answers are on. The dial shows how clearly the latest speech asks for an answer; past the mark an answer starts. Click to turn off.",
+                  "自动回答已开启。仪表显示最近一句话需要回答的程度，越过刻度即自动回答。点击可关闭。")
+              : b("Automatic answers are off. Click to turn on.", "自动回答已关闭，点击开启。"))
+        .accessibilityLabel(b("Automatic answers", "自动回答"))
+        .accessibilityValue(on ? b("On", "开启") : b("Off", "关闭"))
+        .accessibilityIdentifier("automatic-suggestions")
+    }
+    /// The threshold meter reads Laya's score, which exists only for local listening services.
+    private var autoAnswerMeterActive: Bool {
+        coordinator.isRunning && coordinator.settings.automaticSuggestions && coordinator.settings.listeningService.isLocal
+            && ![.loading, .unavailable, .failed].contains(coordinator.layaGateStatus)
+    }
     private var speechFailed: Bool { coordinator.speechRuntime == .failed && !coordinator.isRunning }
     private var statusTone: LC.Tone {
         if speechFailed { return .danger }
@@ -467,7 +564,7 @@ struct OverlayView: View {
             // Not .disabled: the dimmed style would hide the start-up spinner. Taps are ignored instead.
             .allowsHitTesting(!coordinator.isTransitioning)
             .accessibilityAddTraits(coordinator.isTransitioning ? .updatesFrequently : [])
-            .help(t(coordinator.isRunning ? "Stop listening" : "Start listening"))
+            .help(t(coordinator.isRunning ? "Stop listening" : "Start listening") + " · " + hotkeys.toggleListening.display)
             .accessibilityIdentifier("overlay-toggle-listening")
             .onboardingHighlight((onboarding.visibleTip == .start && !onboarding.state.prefersTyping) || onboarding.visibleTip == .window)
     }
@@ -478,7 +575,9 @@ struct OverlayView: View {
                 if coordinator.isMock && demonstrationAnswer == nil { LCPill(text: t("MOCK"), tone: .warning) }
                 Spacer(minLength: 0)
             }.overlay { OverlayDragRegion() }
-                .help(b("Turn off automatic docking to drag this header anywhere.", "关闭自动贴边后，可拖动这里自由移动窗口。"))
+                .help(coordinator.settings.overlayEdgeHide
+                      ? b("Drag here to move the window up or down. Turn off automatic docking to move it anywhere.", "拖动这里可上下移动窗口；关闭自动贴边后可自由移动。")
+                      : b("Drag here to move the window.", "拖动这里移动窗口。"))
             listenButton
             Button { Task { await coordinator.resetConversation() } } label: { Image(systemName: "arrow.clockwise") }
                 .disabled(coordinator.isTransitioning)
@@ -649,6 +748,96 @@ private struct OverlayChromeHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+
+/// A small dial for the automatic-answer trigger. The needle follows Laya's score with a light
+/// spring; the arc fills blue, then shifts through purple at the threshold tick to red past it.
+/// Silent (neutral, needle at rest) when nobody is speaking and there is no recent score; dimmed
+/// when automatic answers are off.
+private struct AutoAnswerGauge: View {
+    @ObservedObject var meter: LayaMeterStore
+    @ObservedObject var levels: AudioLevelStore
+    let threshold: Double
+    let enabled: Bool
+    let live: Bool
+    let mode: OperatingMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    static let size: CGFloat = 20
+    private static let sweep = 0.75            // 270° of arc, open at the bottom
+    private static let startDegrees = 135.0    // lower left, clockwise to lower right
+
+    /// The speech Laya scores: the other side in Remote Meeting, the room in person.
+    private var speechLevel: Double { live ? (mode == .remote ? levels.them : levels.you) : 0 }
+    private var score: Double { live ? meter.score : 0 }
+    private var silent: Bool { score <= 0.001 && speechLevel < 0.06 }
+    /// Score plus a slight tremor from the live speech level, so a listening dial visibly moves
+    /// without implying a score it does not have.
+    private var needle: Double { enabled && live ? min(1, score + (silent ? 0 : 0.035 * min(1, speechLevel))) : 0 }
+
+    var body: some View {
+        let mark = min(1, max(0, threshold))
+        let active = enabled && live && !silent
+        let tint = active ? Self.color(score: score, threshold: mark) : Color.secondary
+        ZStack {
+            arc(to: 1).stroke(Color.primary.opacity(enabled ? 0.16 : 0.1), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            arc(to: max(0.001, needle))
+                .stroke(Self.gradient(threshold: mark), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                .opacity(active ? 1 : 0)
+            // Threshold tick just outside the arc.
+            Capsule().fill(Color.primary.opacity(enabled ? 0.5 : 0.2))
+                .frame(width: 3, height: 1.2)
+                .offset(x: Self.size / 2 + 1.4)
+                .rotationEffect(.degrees(Self.startDegrees + 360 * Self.sweep * mark))
+            // Needle and hub.
+            Capsule().fill(tint)
+                .frame(width: Self.size * 0.36, height: 1.8)
+                .offset(x: Self.size * 0.18)
+                .rotationEffect(.degrees(Self.startDegrees + 360 * Self.sweep * needle))
+            Circle().fill(tint).frame(width: 4.4, height: 4.4)
+        }
+        .frame(width: Self.size, height: Self.size)
+        .opacity(enabled ? 1 : 0.55)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.55), value: needle)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: active)
+        .accessibilityHidden(true)
+    }
+
+    private func arc(to fraction: Double) -> some Shape {
+        Circle().inset(by: 1.1)
+            .trim(from: 0, to: Self.sweep * min(1, max(0, fraction)))
+            .rotation(.degrees(Self.startDegrees))
+    }
+
+    private typealias RGB = (r: Double, g: Double, b: Double)
+    private static let blue: RGB = (0, 122.0 / 255, 1)                       // #007AFF
+    private static let purple: RGB = (175.0 / 255, 82.0 / 255, 222.0 / 255)  // #AF52DE
+    private static let red: RGB = (1, 59.0 / 255, 48.0 / 255)                // #FF3B30
+    private static func mix(_ a: RGB, _ b: RGB, _ t: Double) -> Color {
+        let t = min(1, max(0, t))
+        return Color(.sRGB, red: a.r + (b.r - a.r) * t, green: a.g + (b.g - a.g) * t, blue: a.b + (b.b - a.b) * t)
+    }
+    /// Blue until 0.2 below the threshold, purple at it, red 0.1 past it.
+    static func color(score: Double, threshold: Double) -> Color {
+        let rampStart = max(0, threshold - 0.2), redAt = min(1, threshold + 0.1)
+        if score <= rampStart { return mix(blue, blue, 0) }
+        if score <= threshold { return mix(blue, purple, (score - rampStart) / max(0.001, threshold - rampStart)) }
+        return mix(purple, red, (score - threshold) / max(0.001, redAt - threshold))
+    }
+    /// The same colors laid along the arc, so the filled part shows how far it has travelled.
+    /// Locations are fractions of a full turn measured from the arc's start.
+    static func gradient(threshold: Double) -> AngularGradient {
+        let rampStart = max(0, threshold - 0.2), redAt = min(1, threshold + 0.1)
+        return AngularGradient(stops: [
+            .init(color: mix(blue, blue, 0), location: 0),
+            .init(color: mix(blue, blue, 0), location: sweep * rampStart),
+            .init(color: mix(purple, purple, 0), location: sweep * threshold),
+            .init(color: mix(red, red, 0), location: sweep * redAt),
+            .init(color: mix(red, red, 0), location: sweep + 0.02),
+            // The open bottom: back to blue, so the round cap at the arc's start stays blue.
+            .init(color: mix(blue, blue, 0), location: sweep + 0.1),
+            .init(color: mix(blue, blue, 0), location: 1),
+        ], center: .center, startAngle: .degrees(startDegrees), endAngle: .degrees(startDegrees + 360))
+    }
+}
 
 /// Live input meters in the status row: You and Them in Remote Meeting, the room in person.
 private struct LiveLevelsView: View {

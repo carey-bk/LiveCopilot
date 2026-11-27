@@ -318,8 +318,8 @@ struct AnswerRequest {
         case .reply:
             return """
             Task: draft the actual words the user can say aloud immediately, not advice about how to answer.
-            Start with a 'Suggested answer' heading (translated to the response language), followed by
-            the direct answer immediately. A simple factual question needs only one sentence;
+            Begin directly with the words to say, with no heading, title or label before them (the app
+            already labels the card). A simple factual question needs only one sentence;
             do not add history, caveats, examples or next steps unless needed for correctness or requested.
             For explanations, normally use 2-4 concise sentences; expand only when the question requires it.
             Use natural first-person phrasing
@@ -448,8 +448,9 @@ enum SuggestionParser {
         for line in text.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let heading = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "#*:： "))
-            let known = ["suggested answer", "evidence & notes", "evidence and notes", "recap", "follow-up", "建议回答", "回答建议", "依据与补充", "依據與補充", "证据与说明", "证据与备注", "总结", "追问"]
-            if trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") || known.contains(heading.lowercased()) {
+            let known = ["evidence & notes", "evidence and notes", "recap", "follow-up", "依据与补充", "依據與補充", "证据与说明", "证据与备注", "总结", "追问"]
+            if trimmed.hasPrefix("## ") || trimmed.hasPrefix("### ") || known.contains(heading.lowercased())
+                || AnswerCleanup.isAnswerLabel(trimmed) {
                 flush(); title = heading
             } else { body.append(line) }
         }

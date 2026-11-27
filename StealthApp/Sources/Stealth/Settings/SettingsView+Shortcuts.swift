@@ -17,6 +17,15 @@ extension SettingsView {
                     Button(t("Reset")) { recordShortcut { coordinator.resetOverlayHotkey() } }
                         .accessibilityIdentifier("reset-shortcut-toggle-overlay")
                 }
+                Divider()
+                shortcutRow(b("Start / Stop Listening", "开始 / 停止监听"), systemImage: "waveform") {
+                    KeyRecorderView(combo: hotkeys.toggleListening, language: coordinator.settings.language,
+                                    onRecordingChanged: coordinator.onHotkeyRecordingChanged) { combo in
+                        recordShortcut { coordinator.updateListeningHotkey(combo) }
+                    }.frame(width: 140, height: 28).accessibilityIdentifier("shortcut-toggle-listening")
+                    Button(t("Reset")) { recordShortcut { coordinator.resetListeningHotkey() } }
+                        .accessibilityIdentifier("reset-shortcut-toggle-listening")
+                }
             }
             LCSettingsCard(t("Conversation tools"),
                            subtitle: b("Click a shortcut and press a new key combination. Escape cancels; Reset restores its default.", "点击快捷键后按下新的组合键，按 Esc 取消；点击“重置”恢复默认。"),

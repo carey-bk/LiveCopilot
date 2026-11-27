@@ -82,7 +82,7 @@ final class TranscriptStore: ObservableObject {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         if let saved = protectedPreview, now.timeIntervalSince(saved.at) < 12,
-           value.hasPrefix(saved.text), let index = lineIndex(for: saved.id) {
+           Self.settles(saved.text, into: value), let index = lineIndex(for: saved.id) {
             archivedLines[index] = TranscriptLine(id: saved.id, speaker: .you, at: saved.at, content: value)
             protectedPreview = (saved.id, value, now)
             lines = Array(archivedLines.suffix(Config.transcriptLineLimit))
@@ -92,6 +92,32 @@ final class TranscriptStore: ObservableObject {
         commit(value, speaker: .you, now: now)
         protectedPreview = archivedLines.last.map { ($0.id, value, now) }
         clearPartial(.you)
+    }
+
+    /// Whether `text` is the recognizer's settled version of a saved `preview`, possibly continued.
+    /// Between preview and final the recognizer revises words and punctuation ("毕业位于" →
+    /// "毕位于", "质量我看" → "质量，我看"), so an exact prefix test kept both as separate lines.
+    /// Letters and digits only; most of the preview must reappear, in order, at the final's start.
+    nonisolated static func settles(_ preview: String, into text: String) -> Bool {
+        func normalized(_ value: String) -> [Character] {
+            value.lowercased().filter { $0.isLetter || $0.isNumber }.map { $0 }
+        }
+        let p = normalized(preview), f = normalized(text)
+        guard !p.isEmpty, !f.isEmpty else { return false }
+        if f.starts(with: p) { return true }
+        // The same stretch of the final, with room for a few inserted characters.
+        let window = Array(f.prefix(p.count + max(2, p.count / 5)))
+        var previous = [Int](repeating: 0, count: window.count + 1)
+        for a in p {
+            var current = [Int](repeating: 0, count: window.count + 1)
+            for (j, b) in window.enumerated() {
+                current[j + 1] = a == b ? previous[j] + 1 : max(previous[j + 1], current[j])
+            }
+            previous = current
+        }
+        let common = previous[window.count]
+        // Short previews must reappear whole; longer ones may differ in a fifth of their characters.
+        return p.count < 6 ? common == p.count : Double(common) >= 0.8 * Double(p.count)
     }
 
     /// Recent transcript (speaker-labelled) for suggestion requests.
@@ -131,7 +157,7 @@ final class TranscriptStore: ObservableObject {
         if fragment.speaker == .you, let saved = protectedPreview {
             protectedPreview = nil
             let final = fragment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if fragment.receivedAt.timeIntervalSince(saved.at) < 12, final.hasPrefix(saved.text),
+            if fragment.receivedAt.timeIntervalSince(saved.at) < 12, Self.settles(saved.text, into: final),
                let index = lineIndex(for: saved.id) {
                 archivedLines[index] = TranscriptLine(id: saved.id, speaker: .you, at: saved.at, content: final)
                 fragmentsByLine[saved.id] = [fragment]
