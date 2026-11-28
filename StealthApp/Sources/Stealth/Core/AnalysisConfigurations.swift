@@ -4,6 +4,13 @@ enum AnalysisProcessing: String, Codable, CaseIterable, Identifiable {
     case standard, fast, ultrafast
     var id: String { rawValue }
     var name: String { rawValue.capitalized }
+    var menuLabel: String {
+        switch self {
+        case .standard: return "Standard"
+        case .fast: return "Fast (2x)"
+        case .ultrafast: return "Ultrafast (6x)"
+        }
+    }
     var wireValue: String { self == .standard ? "default" : rawValue }
 }
 
@@ -55,11 +62,11 @@ struct FeaturedAnalysisConfiguration {
 /// they are never converted into measurements or first-visible-answer promises.
 enum AnalysisConfigurations {
     static let featured: [FeaturedAnalysisConfiguration] = [
-        .init(service: .separateOpenAI, model: "gpt-6-sol", name: "GPT-6 Sol", thinking: .low, processing: .fast,
-              english: "Strong reasoning balanced with response speed, for technical interviews.", chinese: "推理能力强，兼顾响应速度，适合专业技术面试。"),
-        .init(service: .separateOpenAI, model: "gpt-6-luna", name: "GPT-6 Luna", thinking: .low, processing: .fast,
+        .init(service: .separateOpenAI, model: "gpt-6-sol", name: "GPT-6 Sol", thinking: .disabled, processing: .fast,
+              english: "Strong capability with near-instant answers for live interviews.", chinese: "综合能力强，极速首答，适合实时面试与会议。"),
+        .init(service: .separateOpenAI, model: "gpt-6-luna", name: "GPT-6 Luna", thinking: .disabled, processing: .fast,
               english: "Fast generation at very low cost, for frequent live questions.", chinese: "高速生成、成本极低，适合高频实时问答。"),
-        .init(service: .deepSeek, model: "deepseek-flash", name: "DeepSeek Flash", thinking: .low, processing: .standard,
+        .init(service: .deepSeek, model: "deepseek-flash", name: "DeepSeek Flash", thinking: .disabled, processing: .standard,
               english: "Excellent Chinese comprehension with balanced speed and value.", chinese: "中文理解出色，速度与性价比兼顾。"),
         .init(service: .glm, model: "glm-5.3-flashx", name: "GLM-5.3 FlashX", thinking: .low, processing: .standard,
               english: "Very fast output, for quickly composing longer answers.", chinese: "生成速度极快，适合需要快速组织长回答的场景。")
@@ -92,17 +99,42 @@ enum AnalysisConfigurations {
             $0.processing == settings.analysisProcessing
         }
     }
+    /// Top-level menu models per provider (others appear in the "More models (manual)" submenu).
+    private static let topLevelModelIDs: Set<String> = [
+        "gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+        "claude-sonnet-5-5", "claude-haiku-5-5",
+        "deepseek-flash", "deepseek-v4-pro",
+        "qwen3.8-flash", "qwen4-max",
+        "glm-5.3-flashx", "glm-5.3-flash", "glm-5.3",
+        "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro"
+    ]
+
     static func recommended(model: String, thinking: AnalysisThinking, processing: AnalysisProcessing) -> Bool {
-        if model == "kimi-k2.6" { return false }
-        if ["claude-sonnet-5-5", "claude-haiku-5-5", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro"].contains(model) {
-            return thinking == .low && processing == .standard
+        if let spec = AnalysisModelCatalog.models.first(where: { $0.id == model }), spec.notSuitableForRealTime {
+            return false
         }
-        return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
-            all.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing && $0.recommended }
+        switch model {
+        case "gpt-6-sol", "gpt-6.1-terra", "gpt-6-luna":
+            return (thinking == .disabled || thinking == .low) && processing != .ultrafast
+        case "gpt-6.2-sol", "gpt-6.1-sol":
+            return thinking == .low && processing != .ultrafast
+        case "claude-sonnet-5-5", "claude-haiku-5-5":
+            return thinking == .low && processing == .standard
+        case "deepseek-flash", "qwen3.8-flash":
+            return (thinking == .disabled || thinking == .low) && processing == .standard
+        case "qwen4-max":
+            return thinking == .disabled && processing == .standard
+        case "glm-5.3-flashx", "glm-5.3-flash", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro":
+            return thinking == .low && processing == .standard
+        case "kimi-k2.6", "kimi-k3":
+            return false
+        default:
+            return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
+                all.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing && $0.recommended }
+        }
     }
     static func modelIsRecommended(_ model: String) -> Bool {
-        if model == "kimi-k2.6" { return false }
-        return ["claude-sonnet-5-5", "claude-haiku-5-5", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro"].contains(model) || rows(model: model).contains { $0.recommended }
+        topLevelModelIDs.contains(model)
     }
     static func processingModes(model: String) -> [AnalysisProcessing] {
         if let catalogModel = AnalysisModelCatalog.models.first(where: { $0.id == model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }) {

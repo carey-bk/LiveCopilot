@@ -28,6 +28,7 @@ enum ServiceGuide {
     static func analysisPrice(_ service: ReasoningService, model: String, language: AppLanguage) -> String {
         var settings = AppSettings()
         settings.language = language
+        settings.openAIProcessing = .standard
         settings.selectAnalysisService(service)
         settings.selectAnalysisModel(model)
         guard let price = AnalysisPricing.display(settings) else { return unknown(language) }

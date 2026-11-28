@@ -19,24 +19,42 @@ struct AnalysisMetrics: View {
         if let sample { return String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), sample.tokensPerSecond) }
         return nil
     }
+    private var isDiscouragedForRealTime: Bool { AnalysisPerformance.isDiscouragedForRealTime(settings) }
     private var showOpenSourceThinkingCaveat: Bool {
         settings.reasoningService.usesOpenSourceThinkingCaveat && settings.analysisThinking != .disabled
     }
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                metricsRow
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .top, spacing: 18) {
-                        VStack(alignment: .leading, spacing: 7) { metricTitle(b("Reference TTFT", "参考首 Token 延迟")); latencyValue }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 7) { metricTitle(b("Generation speed", "参考生成速度")); generationValue }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            if isDiscouragedForRealTime {
+                HStack(alignment: .center, spacing: 16) {
+                    Label(b("This model or reasoning level is too slow for real-time Q&A. Recommended only for complex offline questions.",
+                            "该模型或推理档位思考耗时较长，首答与速度不符合实时问答需求，仅建议复杂难题手动选用。"),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(LC.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("analysis-realtime-discouraged")
+                    VStack(alignment: .leading, spacing: 6) {
+                        priceTitle
+                        priceValues
+                    }.fixedSize()
+                }.padding(.vertical, 4)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    metricsRow
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 18) {
+                            VStack(alignment: .leading, spacing: 7) { metricTitle(b("Reference TTFT", "参考首 Token 延迟")); latencyValue }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 7) { metricTitle(b("Generation speed", "参考生成速度")); generationValue }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        VStack(alignment: .leading, spacing: 7) { priceTitle; priceValues }
                     }
-                    VStack(alignment: .leading, spacing: 7) { priceTitle; priceValues }
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
+            }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 sourceAttribution
                 Spacer(minLength: 8)

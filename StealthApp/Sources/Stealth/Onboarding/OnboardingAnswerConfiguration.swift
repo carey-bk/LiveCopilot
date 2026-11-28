@@ -209,17 +209,8 @@ struct AnalysisModelFields: View {
                         Text(b("Speed", "速度")).foregroundStyle(.secondary).fixedSize()
                         Menu {
                             let modes = AnalysisConfigurations.processingModes(model: settings.analysisModel)
-                            let primary = modes.filter { recommended(settings.analysisThinking, processing: $0) }
-                            ForEach(primary) { processingOption($0) }
-                            let others = modes.filter { !recommended(settings.analysisThinking, processing: $0) }
-                            if !others.isEmpty {
-                                if primary.isEmpty {
-                                    ForEach(others) { processingOption($0) }
-                                } else {
-                                    Menu(b("More options", "更多档位")) { ForEach(others) { processingOption($0) } }
-                                }
-                            }
-                        } label: { Text(settings.analysisProcessing.name) }
+                            ForEach(modes) { processingOption($0) }
+                        } label: { Text(settings.analysisProcessing.menuLabel) }
                             .fixedSize().disabled(!settings.supportsOpenAIFast)
                             .accessibilityLabel(b("Processing mode", "处理模式"))
                             .accessibilityIdentifier("onboarding-openai-processing")
@@ -305,16 +296,18 @@ struct AnalysisModelFields: View {
     private func modelOption(_ item: AnalysisModel) -> some View {
         Button {
             settings.selectAnalysisModel(item.id)
-            settings.analysisProcessing = .standard
+            if settings.isOpenAIAnalysis {
+                settings.analysisProcessing = AnalysisModelCatalog.recommendedProcessing(for: settings.reasoningService)
+            }
         } label: {
-            if settings.analysisModel == item.id { Label(item.name, systemImage: "checkmark") }
-            else { Text(item.name) }
+            if settings.analysisModel == item.id { Label(item.menuLabel(settings.language), systemImage: "checkmark") }
+            else { Text(item.menuLabel(settings.language)) }
         }
     }
     private func processingOption(_ mode: AnalysisProcessing) -> some View {
         Button { settings.analysisProcessing = mode } label: {
-            if settings.analysisProcessing == mode { Label(mode.name, systemImage: "checkmark") }
-            else { Text(mode.name) }
+            if settings.analysisProcessing == mode { Label(mode.menuLabel, systemImage: "checkmark") }
+            else { Text(mode.menuLabel) }
         }
     }
     private func option(_ mode: AnalysisThinking) -> some View {

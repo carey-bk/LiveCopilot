@@ -25,6 +25,8 @@ struct AnalysisModel: Identifiable, Equatable {
     var deprecationNoticeEN: String? = nil
     var deprecationNoticeZH: String? = nil
     var migrationTargetModelID: String? = nil
+    /// Heavy reasoning models whose latency does not meet real-time Q&A targets.
+    var notSuitableForRealTime: Bool = false
 
     var canDisableThinking: Bool { modes.contains(.disabled) }
     var supportsFastProcessing: Bool { processingModes.contains(.fast) }
@@ -32,25 +34,42 @@ struct AnalysisModel: Identifiable, Equatable {
         guard let en = deprecationNoticeEN, let zh = deprecationNoticeZH else { return nil }
         return ServiceGuide.text(en, zh, language)
     }
+    func menuLabel(_ language: AppLanguage) -> String {
+        if deprecationNoticeEN != nil {
+            return name + ServiceGuide.text(" (Retiring soon)", "（即将停服）", language)
+        }
+        return name
+    }
 }
 
 enum AnalysisModelCatalog {
     static let models: [AnalysisModel] = [
-        .init(id: "gpt-6-luna", name: "GPT-6 Luna", service: .separateOpenAI,
-              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
-              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        // OpenAI (top-level: 6 Sol, 6.2 Sol, 6.1 Terra, 6 Luna; submenu: 6.1 Sol, 6 Astra, 6.2 Astra)
         .init(id: "gpt-6-sol", name: "GPT-6 Sol", service: .separateOpenAI,
-              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .disabled,
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6.2-sol", name: "GPT-6.2 Sol", service: .separateOpenAI,
+              modes: [.low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              processingModes: [.standard, .fast, .ultrafast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6.1-terra", name: "GPT-6.1 Terra", service: .separateOpenAI,
+              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .disabled,
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6-luna", name: "GPT-6 Luna", service: .separateOpenAI,
+              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .disabled,
               processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
         .init(id: "gpt-6.1-sol", name: "GPT-6.1 Sol", service: .separateOpenAI,
               modes: [.low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
               processingModes: [.standard, .fast, .ultrafast], wireStyle: .responsesEffort, thinkingAliases: [:]),
-        .init(id: "gpt-6.2-sol", name: "GPT-6.2 Sol", service: .separateOpenAI,
+        .init(id: "gpt-6-astra", name: "GPT-6 Astra", service: .separateOpenAI,
               modes: [.low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
-              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
-        .init(id: "gpt-6.1-terra", name: "GPT-6.1 Terra", service: .separateOpenAI,
-              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .disabled,
-              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:],
+              notSuitableForRealTime: true),
+        .init(id: "gpt-6.2-astra", name: "GPT-6.2 Astra", service: .separateOpenAI,
+              modes: [.low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              processingModes: [.standard, .fast, .ultrafast], wireStyle: .responsesEffort, thinkingAliases: [:],
+              notSuitableForRealTime: true),
+
+        // Anthropic (Claude)
         .init(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", service: .anthropic,
               modes: [.low, .medium, .high, .xhigh], recommendedThinking: .low,
               processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh]),
@@ -59,11 +78,21 @@ enum AnalysisModelCatalog {
               processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh]),
         .init(id: "claude-opus-5-5", name: "Claude Opus 5.5", service: .anthropic,
               modes: [.low, .medium, .high, .xhigh], recommendedThinking: .medium,
-              processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh]),
+              processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh],
+              notSuitableForRealTime: true),
+
+        // DeepSeek
         .init(id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", service: .deepSeek,
               modes: [.disabled, .low, .high, .max], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .deepSeekToggleAndEffort,
               thinkingAliases: [.medium: .high, .xhigh: .high]),
+        .init(id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", service: .deepSeek,
+              modes: [.disabled, .low, .high, .max], recommendedThinking: .disabled,
+              processingModes: [.standard], wireStyle: .deepSeekToggleAndEffort,
+              thinkingAliases: [.medium: .high, .xhigh: .high],
+              notSuitableForRealTime: true),
+
+        // Qwen
         .init(id: "qwen3.8-flash", name: "Qwen3.8 Flash", service: .qwen,
               modes: [.disabled, .low, .medium, .xhigh], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .qwenToggleAndEffort,
@@ -72,28 +101,36 @@ enum AnalysisModelCatalog {
               modes: [.disabled, .low, .high, .xhigh], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .qwenToggleAndEffort,
               thinkingAliases: [.max: .xhigh]),
-        .init(id: "glm-5.3-flash", name: "GLM-5.3 Flash", service: .glm,
-              modes: [.low, .high, .max], recommendedThinking: .low,
-              processingModes: [.standard], wireStyle: .glmToggleAndEffort, thinkingAliases: [:]),
+
+        // GLM (5.3 series always engages thinking; disabling returns HTTP 400)
         .init(id: "glm-5.3-flashx", name: "GLM-5.3 FlashX", service: .glm,
               modes: [.low, .high, .max], recommendedThinking: .low,
               processingModes: [.standard], wireStyle: .glmToggleAndEffort, thinkingAliases: [:]),
+        .init(id: "glm-5.3-flash", name: "GLM-5.3 Flash", service: .glm,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .glmToggleAndEffort, thinkingAliases: [:]),
+        .init(id: "glm-5.3", name: "GLM-5.3", service: .glm,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .glmToggleAndEffort, thinkingAliases: [:],
+              notSuitableForRealTime: true),
+
+        // Kimi
+        .init(id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed", service: .kimi,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
+        .init(id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", service: .kimi,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
+        .init(id: "kimi-k3", name: "Kimi K3", service: .kimi,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
         .init(id: "kimi-k2.6", name: "Kimi K2.6", service: .kimi,
               modes: [.disabled, .enabled], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .kimiToggleOnly,
               thinkingAliases: [.low: .enabled, .medium: .enabled, .high: .enabled, .xhigh: .enabled, .max: .enabled],
               deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro Highspeed.",
               deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro Highspeed。",
-              migrationTargetModelID: "kimi-k3.1-pro-highspeed"),
-        .init(id: "kimi-k3", name: "Kimi K3", service: .kimi,
-              modes: [.low, .high, .max], recommendedThinking: .low,
-              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
-        .init(id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", service: .kimi,
-              modes: [.low, .high, .max], recommendedThinking: .low,
-              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
-        .init(id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed", service: .kimi,
-              modes: [.low, .high, .max], recommendedThinking: .low,
-              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:])
+              migrationTargetModelID: "kimi-k3.1-pro-highspeed")
     ]
     static func models(for service: ReasoningService) -> [AnalysisModel] {
         models.filter { $0.service == (service == .sharedOpenAI ? .separateOpenAI : service) }
@@ -112,6 +149,9 @@ enum AnalysisModelCatalog {
         case .kimi: return model("kimi-k3.1-pro-highspeed", service: service)
         default: return models(for: service).first
         }
+    }
+    static func recommendedProcessing(for service: ReasoningService) -> AnalysisProcessing {
+        (service == .sharedOpenAI || service == .separateOpenAI) ? .fast : .standard
     }
     static func normalized(_ value: AnalysisThinking, model id: String, service: ReasoningService) -> AnalysisThinking {
         guard let model = model(id, service: service) else { return .modelDefault }
@@ -142,7 +182,7 @@ enum AnalysisModelCatalog {
     static func tags(for service: ReasoningService, language: AppLanguage) -> String {
         let text: (String, String)
         switch service {
-        case .sharedOpenAI, .separateOpenAI: text = ("Technical quality · Responsive", "技术质量 · 速度兼顾")
+        case .sharedOpenAI, .separateOpenAI: text = ("Technical quality · Fast response", "技术质量 · 快速响应")
         case .anthropic: text = ("High answer quality · Adaptive thinking", "高回答质量 · 自适应思考")
         case .deepSeek: text = ("Chinese-friendly · Low cost", "中文友好 · 低成本")
         case .qwen: text = ("Chinese-friendly · Balanced", "中文友好 · 稳定均衡")
@@ -199,7 +239,8 @@ extension AppSettings {
     }
     var usesRecommendedAnalysis: Bool {
         guard let model = AnalysisModelCatalog.recommended(for: reasoningService) else { return false }
-        return analysisModel == model.id && analysisThinking == model.recommendedThinking && analysisProcessing == .standard
+        let expectedProcessing = AnalysisModelCatalog.recommendedProcessing(for: reasoningService)
+        return analysisModel == model.id && analysisThinking == model.recommendedThinking && analysisProcessing == expectedProcessing
     }
     var isOpenAIAnalysis: Bool { reasoningService == .sharedOpenAI || reasoningService == .separateOpenAI }
     var supportsOpenAIFast: Bool {
@@ -216,7 +257,7 @@ extension AppSettings {
         guard let model = AnalysisModelCatalog.recommended(for: reasoningService) else { return }
         selectAnalysisModel(model.id)
         analysisThinking = model.recommendedThinking
-        if isOpenAIAnalysis { openAIProcessing = .standard }
+        if isOpenAIAnalysis { openAIProcessing = AnalysisModelCatalog.recommendedProcessing(for: reasoningService) }
     }
     /// Only recognized standard routes receive public metrics/prices. A custom
     /// proxy or a Coding Plan endpoint must not inherit another route's figures.

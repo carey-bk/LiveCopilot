@@ -55,7 +55,7 @@ enum CoreChecks {
         }
         try check("analysis defaults favor current fast cost-effective models") {
             let settings = AppSettings()
-            try expect(settings.reasoningModel == "gpt-6-sol" && settings.reasoningEffort == "low", "OpenAI analysis default is not Sol low effort")
+            try expect(settings.reasoningModel == "gpt-6-sol" && settings.reasoningEffort == "none" && settings.openAIProcessing == .fast, "OpenAI analysis default is not Sol Off Fast")
             let unset = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
             try expect(unset.reasoningModel == "gpt-6-sol", "missing model did not receive the new default")
             let pinned = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"reasoningModel":"gpt-6-sol","reasoningEffort":"high"}"#.utf8))
@@ -126,7 +126,8 @@ enum CoreChecks {
             try expect(ServiceGuide.analysisPrice(.sharedOpenAI, model: "gpt-6-sol", language: .english).contains("Output $10.00"), "Sol standard rates missing")
             try expect(ServiceGuide.analysisPrice(.sharedOpenAI, model: "gpt-6.1-sol", language: .english).contains("Input $2.00"), "6.1 Sol rates missing")
             try expect(ServiceGuide.analysisPrice(.deepSeek, model: "deepseek-flash", language: .english).contains("Input $0.15"), "Flash reference-table off-peak rates incorrect")
-            try expect(ServiceGuide.analysisPrice(.deepSeek, model: "deepseek-v4-pro", language: .english) == ServiceGuide.unknown(.english), "Pro accidentally quoted Flash rates")
+            try expect(ServiceGuide.analysisPrice(.deepSeek, model: "deepseek-v4-pro", language: .english).contains("Input $0.66"), "Pro off-peak rates incorrect")
+            try expect(ServiceGuide.analysisPrice(.deepSeek, model: "deepseek-unknown", language: .english) == ServiceGuide.unknown(.english), "unknown model accidentally quoted")
             for provider in [ReasoningService.compatible, .deepSeek] {
                 try expect(ServiceGuide.analysisPrice(provider, model: "gpt-5.6-sol", language: .english) == ServiceGuide.unknown(.english), "cross-provider price guessed")
             }
@@ -1110,8 +1111,8 @@ enum CoreChecks {
             } else {
                 try expect(body["store"] as? Bool == false, "OpenAI storage contract changed")
                 try expect(request.url?.path == "/v1/responses" && body["model"] as? String == "gpt-6-sol", "new default not routed through Responses")
-                try expect((body["reasoning"] as? [String: String])?["effort"] == "low", "supported low reasoning effort changed")
-                try expect(body["service_tier"] as? String == "default" && body["temperature"] == nil, "Standard request did not pin the default tier or added an incompatible parameter")
+                try expect((body["reasoning"] as? [String: String])?["effort"] == "none", "default OpenAI reasoning effort changed")
+                try expect(body["service_tier"] as? String == "fast" && body["temperature"] == nil, "OpenAI default tier did not pin fast or added an incompatible parameter")
             }
             passed.append("analysis routing and credential isolation: " + service.rawValue)
         }

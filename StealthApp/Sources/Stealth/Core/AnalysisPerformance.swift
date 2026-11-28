@@ -126,7 +126,17 @@ enum AnalysisPerformance {
               firstTokenSeconds: 13.79, tokensPerSecond: 107, firstAnswerSeconds: 13.79,
               source: "Artificial Analysis (v3)", url: "https://artificialanalysis.ai/models/claude-opus-5-5",
               capturedAt: "2026-11-28", method: "AA Performance v3 public snapshot (Anthropic direct, 5-day rolling)",
-              sourceKind: .aaV3Snapshot)
+              sourceKind: .aaV3Snapshot),
+        .init(service: .qwen, model: "qwen4-max", route: "qwen-cn", effort: "none", processing: .standard,
+              firstTokenSeconds: 1.78, tokensPerSecond: 69, firstAnswerSeconds: 1.78,
+              source: "OpenRouter", url: "https://openrouter.ai/qwen/qwen4-max",
+              capturedAt: "2026-11-28", method: "OpenRouter public p50 measurement (non-thinking reference)",
+              sourceKind: .thirdPartyGateway),
+        .init(service: .qwen, model: "qwen4-max", route: "qwen-intl", effort: "none", processing: .standard,
+              firstTokenSeconds: 1.78, tokensPerSecond: 69, firstAnswerSeconds: 1.78,
+              source: "OpenRouter", url: "https://openrouter.ai/qwen/qwen4-max",
+              capturedAt: "2026-11-28", method: "OpenRouter public p50 measurement (non-thinking reference)",
+              sourceKind: .thirdPartyGateway)
     ]
 
     static let samples: [AnalysisPerformanceSample] = {
@@ -160,5 +170,16 @@ enum AnalysisPerformance {
             $0.processing == settings.analysisProcessing
         }
         return .init(effort: effort, sample: sample, matchesConfiguration: sample != nil)
+    }
+
+    /// True when the chosen model or reasoning tier is too slow for real-time Q&A
+    /// (heavy models or submenu reasoning tiers). UI replaces latency/speed metrics with a warning.
+    static func isDiscouragedForRealTime(_ settings: AppSettings) -> Bool {
+        guard settings.reasoningService != .compatible,
+              let model = AnalysisModelCatalog.model(settings.analysisModel, service: settings.reasoningService) else { return false }
+        if model.notSuitableForRealTime { return true }
+        guard settings.analysisThinking != .modelDefault else { return false }
+        return !AnalysisConfigurations.recommended(model: model.id, thinking: settings.analysisThinking, processing: .standard) &&
+               !AnalysisConfigurations.recommended(model: model.id, thinking: settings.analysisThinking, processing: settings.analysisProcessing)
     }
 }

@@ -33,8 +33,8 @@ struct AppSettings: Codable, Equatable {
     static let defaultReasoningModel = AnalysisModelCatalog.recommended(for: .separateOpenAI)!.id
     var reasoningModel = defaultReasoningModel
     var embeddingModel = "text-embedding-3-small"
-    var reasoningEffort = "low"
-    var openAIProcessing = AnalysisProcessing.standard
+    var reasoningEffort = "none"
+    var openAIProcessing = AnalysisProcessing.fast
     var mode = OperatingMode.remote
     var scenario = ScenarioProfile.interview
     var automaticSuggestions = true

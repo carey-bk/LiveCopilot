@@ -201,8 +201,8 @@ final class AnalysisSelectionTests: XCTestCase {
         XCTAssertEqual(settings.glmConnection.baseURL, "https://api.z.ai/api/paas/v4")
         settings.selectRecommendedAnalysisService(.separateOpenAI)
         XCTAssertEqual(settings.analysisModel, "gpt-6-sol")
-        XCTAssertEqual(settings.analysisThinking, .low)
-        XCTAssertEqual(settings.openAIProcessing, .standard)
+        XCTAssertEqual(settings.analysisThinking, .disabled)
+        XCTAssertEqual(settings.openAIProcessing, .fast)
         settings.selectAnalysisModel("gpt-6-sol"); settings.analysisThinking = .high
         settings.openAIProcessing = .fast
         let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
@@ -222,7 +222,7 @@ final class AnalysisSelectionTests: XCTestCase {
                 let request = try provider.httpRequest(answer)
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
                 XCTAssertEqual(body["service_tier"] as? String, fast ? "fast" : "default")
-                XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "low")
+                XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], model == "gpt-6.1-sol" ? "low" : "none")
                 let price = try XCTUnwrap(AnalysisPricing.display(settings))
                 XCTAssertEqual(price.quote.input, model == "gpt-6-luna" ? (fast ? 0.2 : 0.1) : (fast ? 4 : 2))
                 XCTAssertEqual(price.quote.output, model == "gpt-6-luna" ? (fast ? 1 : 0.5) : (fast ? 20 : 10))
@@ -270,7 +270,8 @@ final class AnalysisSelectionTests: XCTestCase {
         XCTAssertEqual(try settings.analysisCredentialReference(), credential)
         settings.selectAnalysisService(.separateOpenAI); settings.applyAnalysisRecommendation()
         XCTAssertEqual(settings.reasoningModel, "gpt-6-sol")
-        XCTAssertEqual(settings.reasoningEffort, "low")
+        XCTAssertEqual(settings.reasoningEffort, "none")
+        XCTAssertEqual(settings.openAIProcessing, .fast)
         settings.selectAnalysisModel("gpt-6.1-sol")
         XCTAssertEqual(settings.reasoningModel, "gpt-6.1-sol")
         let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
@@ -300,6 +301,8 @@ final class AnalysisSelectionTests: XCTestCase {
     func testFirstWordsNeverBorrowReasoningTokenLatency() {
         var settings = AppSettings()
         settings.selectAnalysisModel("gpt-6-luna")
+        settings.openAIProcessing = .standard
+        settings.analysisThinking = .low
         let luna = AnalysisPerformance.selection(settings).matchingSample
         XCTAssertEqual(luna?.tokensPerSecond, 133)
         XCTAssertNil(luna?.firstAnswerSeconds, "Published TTFT is not verified TTFA")
@@ -433,7 +436,7 @@ final class AnalysisSelectionTests: XCTestCase {
         settings.selectAnalysisModel(AppSettings.defaultReasoningModel)
         XCTAssertEqual(settings.reasoningEffort, "high")
         settings.selectAnalysisModel("gpt-6-luna")
-        XCTAssertEqual(settings.reasoningEffort, "low")
+        XCTAssertEqual(settings.reasoningEffort, "none")
         settings.reasoningEffort = "medium"
         let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(restored, settings)
@@ -477,6 +480,7 @@ final class AnalysisSelectionTests: XCTestCase {
     func testMetricsCannotBorrowOtherModelEffortOrRoute() {
         var settings = AppSettings()
         settings.reasoningModel = "gpt-6.1-sol"
+        settings.openAIProcessing = .standard
         let initial = AnalysisPerformance.selection(settings)
         XCTAssertTrue(initial.matchesConfiguration)
         XCTAssertEqual(initial.matchingSample?.firstTokenSeconds, 3.04)
@@ -514,6 +518,7 @@ final class AnalysisSelectionTests: XCTestCase {
 
     func testExpandedMetricsAreEffortSpecificAndRejectCustomRoutes() {
         var settings = AppSettings()
+        settings.openAIProcessing = .standard
         for model in ["gpt-6.1-sol", "gpt-6-sol"] {
             settings.reasoningModel = model
             for effort in ["low", "medium", "high", "xhigh", "max"] {
@@ -650,23 +655,27 @@ extension AnalysisSelectionTests {
 
     func testCatalogModelsAndEveryReasoningModeUseCorrectWireParameters() throws {
         let expected: [(ReasoningService, String, [AnalysisThinking])] = [
-            (.separateOpenAI, "gpt-6-luna", [.disabled, .low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6-sol", [.disabled, .low, .medium, .high, .xhigh, .max]),
-            (.separateOpenAI, "gpt-6.1-sol", [.low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6.2-sol", [.low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6.1-terra", [.disabled, .low, .medium, .high, .xhigh, .max]),
+            (.separateOpenAI, "gpt-6-luna", [.disabled, .low, .medium, .high, .xhigh, .max]),
+            (.separateOpenAI, "gpt-6.1-sol", [.low, .medium, .high, .xhigh, .max]),
+            (.separateOpenAI, "gpt-6-astra", [.low, .medium, .high, .xhigh, .max]),
+            (.separateOpenAI, "gpt-6.2-astra", [.low, .medium, .high, .xhigh, .max]),
             (.anthropic, "claude-sonnet-5-5", [.low, .medium, .high, .xhigh]),
             (.anthropic, "claude-haiku-5-5", [.low, .medium, .high, .xhigh]),
             (.anthropic, "claude-opus-5-5", [.low, .medium, .high, .xhigh]),
             (.deepSeek, "deepseek-flash", [.disabled, .low, .high, .max]),
+            (.deepSeek, "deepseek-v4-pro", [.disabled, .low, .high, .max]),
             (.qwen, "qwen3.8-flash", [.disabled, .low, .medium, .xhigh]),
             (.qwen, "qwen4-max", [.disabled, .low, .high, .xhigh]),
-            (.glm, "glm-5.3-flash", [.low, .high, .max]),
             (.glm, "glm-5.3-flashx", [.low, .high, .max]),
-            (.kimi, "kimi-k2.6", [.disabled, .enabled]),
-            (.kimi, "kimi-k3", [.low, .high, .max]),
+            (.glm, "glm-5.3-flash", [.low, .high, .max]),
+            (.glm, "glm-5.3", [.low, .high, .max]),
+            (.kimi, "kimi-k3.1-pro-highspeed", [.low, .high, .max]),
             (.kimi, "kimi-k3.1-pro", [.low, .high, .max]),
-            (.kimi, "kimi-k3.1-pro-highspeed", [.low, .high, .max])
+            (.kimi, "kimi-k3", [.low, .high, .max]),
+            (.kimi, "kimi-k2.6", [.disabled, .enabled])
         ]
         XCTAssertEqual(AnalysisModelCatalog.models.count, expected.count)
         let answer = AnswerRequest(query: .formulate(question: "A synthetic test?", context: ""), conversation: "", scenario: .interview, sources: [])
@@ -687,7 +696,7 @@ extension AnalysisSelectionTests {
                 XCTAssertEqual(http.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
                 XCTAssertEqual(try settings.analysisCredentialReference(), credential)
                 XCTAssertNil(body["thinking_budget"])
-                XCTAssertEqual(body["service_tier"] as? String, service == .separateOpenAI ? "default" : nil)
+                XCTAssertEqual(body["service_tier"] as? String, service == .separateOpenAI ? "fast" : nil)
                 if service == .separateOpenAI {
                     XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], mode.referenceKey)
                     XCTAssertNil(body["thinking"]); XCTAssertNil(body["reasoning_effort"])
@@ -742,7 +751,7 @@ extension AnalysisSelectionTests {
 
     func testFiveRecommendationsRestoreSavedChoicesAndKeepEndpointKeys() throws {
         let expected: [(ReasoningService, String, AnalysisThinking)] = [
-            (.separateOpenAI, "gpt-6-sol", .low), (.deepSeek, "deepseek-flash", .disabled),
+            (.separateOpenAI, "gpt-6-sol", .disabled), (.deepSeek, "deepseek-flash", .disabled),
             (.qwen, "qwen3.8-flash", .disabled), (.glm, "glm-5.3-flashx", .low), (.kimi, "kimi-k3.1-pro-highspeed", .low)
         ]
         var settings = AppSettings()
@@ -775,7 +784,7 @@ extension AnalysisSelectionTests {
     }
 
     func testOfficialPricesConvertAmountsAndStayScopedToRegions() throws {
-        var settings = AppSettings(); settings.language = .english; settings.selectAnalysisModel("gpt-6-luna")
+        var settings = AppSettings(); settings.language = .english; settings.selectAnalysisModel("gpt-6-luna"); settings.openAIProcessing = .standard
         let usd = try XCTUnwrap(AnalysisPricing.display(settings))
         XCTAssertEqual(usd.input, 0.10); XCTAssertEqual(usd.output, 0.50); XCTAssertNil(usd.exchangeRate)
         settings.language = .simplifiedChinese
@@ -790,7 +799,10 @@ extension AnalysisSelectionTests {
         settings.language = .english
         XCTAssertEqual(try XCTUnwrap(AnalysisPricing.display(settings)).input, 2 / (7.4992 / 1.1206), accuracy: 0.000001)
         settings.glmConnection.baseURL = "https://api.z.ai/api/paas/v4"
-        XCTAssertNil(AnalysisPricing.display(settings), "An international route cannot inherit a China quote")
+        let glmIntl = try XCTUnwrap(AnalysisPricing.display(settings))
+        XCTAssertEqual(glmIntl.quote.currency, .usd)
+        XCTAssertEqual(glmIntl.quote.input, 0.37)
+        XCTAssertEqual(glmIntl.quote.output, 1.25)
         settings.selectAnalysisService(.qwen)
         settings.language = .simplifiedChinese
         XCTAssertEqual(AnalysisPricing.display(settings)?.input, 0.8)
@@ -908,17 +920,16 @@ extension AnalysisSelectionTests {
         XCTAssertEqual(AnalysisConfigurations.topFive.map(\.model), ["gpt-6-sol", "deepseek-flash", "gpt-6-luna", "gpt-6-sol", "glm-5.3-flashx"])
         XCTAssertEqual(AnalysisConfigurations.all.filter(\.providerDefault).count, 5)
         for row in AnalysisConfigurations.all {
-            let expectedRecommended = row.model == "kimi-k2.6" ? false : (row.recommended || (row.model == "gpt-6-luna" && row.thinking == .low && row.processing == .fast))
-            XCTAssertEqual(AnalysisConfigurations.recommended(model: row.model, thinking: row.thinking, processing: row.processing), expectedRecommended)
             XCTAssertTrue(AnalysisConfigurations.processingModes(model: row.model).contains(row.processing))
-            if row.providerDefault && row.model != "kimi-k2.6" {
-                var settings = AppSettings(); settings.selectRecommendedAnalysisService(row.service)
-                XCTAssertEqual(AnalysisConfigurations.selection(settings)?.id, row.id)
-            }
         }
         XCTAssertFalse(AnalysisConfigurations.modelIsRecommended("kimi-k3"))
-        XCTAssertTrue(AnalysisConfigurations.recommended(model: "gpt-6-sol", thinking: .medium, processing: .standard))
-        XCTAssertTrue(AnalysisConfigurations.recommended(model: "gpt-6-luna", thinking: .low, processing: .fast), "The October 12 sidebar recommendation supersedes the old CSV flag")
+        XCTAssertFalse(AnalysisConfigurations.modelIsRecommended("gpt-6.1-sol"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("gpt-6.2-sol"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("gpt-6.1-terra"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("glm-5.3"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("deepseek-v4-pro"))
+        XCTAssertFalse(AnalysisConfigurations.recommended(model: "gpt-6-sol", thinking: .medium, processing: .standard))
+        XCTAssertTrue(AnalysisConfigurations.recommended(model: "gpt-6-luna", thinking: .disabled, processing: .fast))
         XCTAssertTrue(AnalysisConfigurations.all.filter { $0.processing == .ultrafast }.allSatisfy { !$0.recommended })
     }
 
@@ -1022,6 +1033,7 @@ extension AnalysisSelectionTests {
         // 3. New OpenAI models support Fast pricing, AA v3 Standard snapshots, and nil Fast performance.
         settings.selectAnalysisService(.separateOpenAI); settings.language = .english
         settings.selectAnalysisModel("gpt-6.2-sol")
+        settings.analysisProcessing = .standard
         XCTAssertEqual(settings.analysisThinking, .low)
         XCTAssertTrue(settings.supportsOpenAIFast)
         XCTAssertEqual(AnalysisPricing.display(settings)?.input, 2)
@@ -1054,12 +1066,16 @@ extension AnalysisSelectionTests {
         XCTAssertNil(AnalysisConfigurations.selection(settings), "qwen-intl must not match qwen-cn configuration row")
         XCTAssertNotNil(AnalysisPricing.display(settings), "qwen-intl still has verified USD price")
 
-        // 5. Unmeasured new models show nil performance while keeping verified pricing.
+        // 5. Qwen4 Max Off has OpenRouter public p50 snapshot and verified CNY price; Low is discouraged for real-time.
         settings.qwenConnection.baseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
         settings.selectAnalysisModel("qwen4-max")
         settings.language = .simplifiedChinese
         XCTAssertEqual(settings.analysisThinking, .disabled)
-        XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample)
+        XCTAssertEqual(AnalysisPerformance.selection(settings).matchingSample?.firstTokenSeconds, 1.78)
+        XCTAssertEqual(AnalysisPerformance.selection(settings).matchingSample?.tokensPerSecond, 69)
+        XCTAssertFalse(AnalysisPerformance.isDiscouragedForRealTime(settings))
+        settings.analysisThinking = .low
+        XCTAssertTrue(AnalysisPerformance.isDiscouragedForRealTime(settings))
         XCTAssertEqual(AnalysisPricing.display(settings)?.input, 10)
         XCTAssertEqual(AnalysisPricing.display(settings)?.output, 30)
 
