@@ -157,6 +157,11 @@ struct AnalysisModelFields: View {
                 Text(b("Unknown model: optional reasoning parameters are omitted.", "未收录的模型使用模型默认，不发送额外推理参数。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if let notice = AnalysisModelCatalog.model(settings.analysisModel, service: settings.reasoningService)?.deprecationNotice(settings.language) {
+                Label(notice, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(LC.warning).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("analysis-model-deprecation-notice")
+            }
 
         }
     }

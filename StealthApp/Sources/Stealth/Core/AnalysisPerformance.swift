@@ -33,21 +33,44 @@ enum AnalysisMetricTier: Hashable {
     }
 }
 
-/// Curated public snapshots, never fetched while selecting a model. See
-/// docs/validation/2026-10-10-hybrid-jev/analysis-performance-sources.md.
+/// Distinguishes historical October snapshots, AA Performance v3 (Nov 2026+),
+/// third-party gateway references, community expectations and local benchmarks.
+enum AnalysisPerformanceSourceKind: Equatable {
+    case octoberSnapshot
+    case aaV3Snapshot
+    case thirdPartyGateway
+    case communityReference
+    case localBenchmark
+
+    func label(_ language: AppLanguage) -> String {
+        switch self {
+        case .octoberSnapshot: return ServiceGuide.text("Public snapshot (Oct 2026 methodology)", "公开快照（2026 年 10 月口径）", language)
+        case .aaV3Snapshot: return ServiceGuide.text("Public snapshot (AA Performance v3)", "公开快照（AA Performance v3）", language)
+        case .thirdPartyGateway: return ServiceGuide.text("Third-party gateway public reference", "第三方网关公开参考", language)
+        case .communityReference: return ServiceGuide.text("Community / vendor reference", "社区／厂商参考", language)
+        case .localBenchmark: return ServiceGuide.text("Local benchmark", "本机实测", language)
+        }
+    }
+}
+
+/// Curated public snapshots, never fetched while selecting a model.
 /// TTFT may include reasoning tokens; TTFA is when an answer becomes visible.
+/// Matched strictly by (service, model, route, effort, processing).
 struct AnalysisPerformanceSample: Equatable {
+    let service: ReasoningService
     let model: String
+    let route: String
     let effort: String
+    let processing: AnalysisProcessing
     let firstTokenSeconds: Double
     let tokensPerSecond: Double
     let firstAnswerSeconds: Double?
     let source: String
     let url: String
-    let route: String
     let capturedAt: String
     let method: String
-    var productReference = false
+    var sourceKind: AnalysisPerformanceSourceKind = .octoberSnapshot
+    var productReference: Bool { sourceKind == .communityReference }
 }
 
 struct AnalysisPerformanceSelection {
@@ -55,28 +78,67 @@ struct AnalysisPerformanceSelection {
     let sample: AnalysisPerformanceSample?
     let matchesConfiguration: Bool
 
-    /// Only same-model, same-effort, verified provider measurements can populate the card.
-    /// Routed measurements are labelled with the gateway and provider in the source line.
+    /// Only same-service, same-model, same-route, same-effort, same-processing
+    /// verified public measurements can populate the card.
     var matchingSample: AnalysisPerformanceSample? { matchesConfiguration ? sample : nil }
 }
 
 enum AnalysisPerformance {
-    static let samples: [AnalysisPerformanceSample] = AnalysisConfigurations.all.compactMap { row in
-        guard row.kind != .estimate, let ttft = row.firstTokenSeconds, let speed = row.tokensPerSecond else { return nil }
-        let firstAnswer: Double? = row.model == "kimi-k2.6" && row.thinking == .enabled ? 80.95 :
-            ["deepseek-flash", "kimi-k2.6"].contains(row.model) && row.thinking == .disabled ? ttft : nil
-        return .init(model: row.model, effort: row.thinking.referenceKey, firstTokenSeconds: ttft, tokensPerSecond: speed,
-                     firstAnswerSeconds: firstAnswer, source: row.source, url: row.sourceURL, route: row.service.rawValue,
-                     capturedAt: row.date, method: row.basis, productReference: row.kind == .community)
-    }
+    /// November 2026 AA Performance v3 direct-route public snapshots.
+    /// Never presented as local LiveCopilot measurements.
+    private static let november2026Snapshots: [AnalysisPerformanceSample] = [
+        .init(service: .separateOpenAI, model: "gpt-6.2-sol", route: "openai", effort: "low", processing: .standard,
+              firstTokenSeconds: 2.18, tokensPerSecond: 53, firstAnswerSeconds: 2.18,
+              source: "Artificial Analysis (v3)", url: "https://artificialanalysis.ai/models/gpt-6-2-sol",
+              capturedAt: "2026-11-28", method: "AA Performance v3 public snapshot (OpenAI direct, 5-day rolling)",
+              sourceKind: .aaV3Snapshot),
+        .init(service: .separateOpenAI, model: "gpt-6.2-sol", route: "openai", effort: "medium", processing: .standard,
+              firstTokenSeconds: 3.90, tokensPerSecond: 56, firstAnswerSeconds: 3.90,
+              source: "Artificial Analysis (v3)", url: "https://artificialanalysis.ai/models/gpt-6-2-sol",
+              capturedAt: "2026-11-28", method: "AA Performance v3 public snapshot (OpenAI direct, 5-day rolling)",
+              sourceKind: .aaV3Snapshot),
+        .init(service: .separateOpenAI, model: "gpt-6.1-terra", route: "openai", effort: "none", processing: .standard,
+              firstTokenSeconds: 2.53, tokensPerSecond: 57, firstAnswerSeconds: 2.53,
+              source: "Artificial Analysis (v3)", url: "https://artificialanalysis.ai/models/gpt-6-1-terra",
+              capturedAt: "2026-11-28", method: "AA Performance v3 public snapshot (OpenAI direct, 5-day rolling)",
+              sourceKind: .aaV3Snapshot),
+        .init(service: .separateOpenAI, model: "gpt-6.1-terra", route: "openai", effort: "low", processing: .standard,
+              firstTokenSeconds: 3.08, tokensPerSecond: 56, firstAnswerSeconds: 3.08,
+              source: "Artificial Analysis (v3)", url: "https://artificialanalysis.ai/models/gpt-6-1-terra",
+              capturedAt: "2026-11-28", method: "AA Performance v3 public snapshot (OpenAI direct, 5-day rolling)",
+              sourceKind: .aaV3Snapshot)
+    ]
+
+    static let samples: [AnalysisPerformanceSample] = {
+        let legacy: [AnalysisPerformanceSample] = AnalysisConfigurations.all.compactMap { row in
+            guard row.kind != .estimate, let ttft = row.firstTokenSeconds, let speed = row.tokensPerSecond,
+                  let route = AnalysisConfigurations.route(for: row.service) else { return nil }
+            let firstAnswer: Double? = row.model == "kimi-k2.6" && row.thinking == .enabled ? 80.95 :
+                ["deepseek-flash", "kimi-k2.6"].contains(row.model) && row.thinking == .disabled ? ttft : nil
+            let kind: AnalysisPerformanceSourceKind = row.kind == .community ? .communityReference :
+                row.source.lowercased().contains("openrouter") ? .thirdPartyGateway : .octoberSnapshot
+            return .init(service: row.service, model: row.model, route: route, effort: row.thinking.referenceKey,
+                         processing: row.processing, firstTokenSeconds: ttft, tokensPerSecond: speed,
+                         firstAnswerSeconds: firstAnswer, source: row.source, url: row.sourceURL,
+                         capturedAt: row.date, method: row.basis, sourceKind: kind)
+        }
+        return legacy + november2026Snapshots
+    }()
 
     static func selection(_ settings: AppSettings) -> AnalysisPerformanceSelection {
         let effort = settings.analysisThinking.referenceKey
-        guard settings.analysisProcessing == .standard, settings.analysisStandardRoute != nil,
+        let normalizedService: ReasoningService = settings.reasoningService == .sharedOpenAI ? .separateOpenAI : settings.reasoningService
+        guard let route = settings.analysisStandardRoute,
               let model = AnalysisModelCatalog.model(settings.analysisModel, service: settings.reasoningService) else {
             return .init(effort: effort, sample: nil, matchesConfiguration: false)
         }
-        let sample = samples.first { $0.model == model.id && $0.effort == effort }
+        let sample = samples.first {
+            $0.service == normalizedService &&
+            $0.model == model.id &&
+            $0.route == route &&
+            $0.effort == effort &&
+            $0.processing == settings.analysisProcessing
+        }
         return .init(effort: effort, sample: sample, matchesConfiguration: sample != nil)
     }
 }

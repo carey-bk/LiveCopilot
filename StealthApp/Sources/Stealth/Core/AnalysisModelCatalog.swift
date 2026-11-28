@@ -1,32 +1,96 @@
 import Foundation
 
+/// Per-model wire format for optional thinking / reasoning parameters.
+enum ThinkingWireStyle: Equatable {
+    case responsesEffort
+    case deepSeekToggleAndEffort
+    case qwenToggleAndEffort
+    case glmToggleAndEffort
+    case kimiToggleOnly
+    case kimiEffortOnly
+}
+
 /// Shared by onboarding, Settings and the request factory. Unknown IDs receive no
-/// optional reasoning parameters. Capability sources checked 2026-10-11.
+/// optional reasoning parameters. Capability sources checked 2026-11-28.
 struct AnalysisModel: Identifiable, Equatable {
     let id: String
     let name: String
     let service: ReasoningService
     let modes: [AnalysisThinking]
-    var recommendedThinking: AnalysisThinking { ["deepseek-flash", "qwen3.8-flash", "kimi-k2.6"].contains(id) ? .disabled : .low }
+    let recommendedThinking: AnalysisThinking
+    let processingModes: [AnalysisProcessing]
+    let wireStyle: ThinkingWireStyle
+    let thinkingAliases: [AnalysisThinking: AnalysisThinking]
+    var deprecationNoticeEN: String? = nil
+    var deprecationNoticeZH: String? = nil
+
+    var canDisableThinking: Bool { modes.contains(.disabled) }
+    var supportsFastProcessing: Bool { processingModes.contains(.fast) }
+    func deprecationNotice(_ language: AppLanguage) -> String? {
+        guard let en = deprecationNoticeEN, let zh = deprecationNoticeZH else { return nil }
+        return ServiceGuide.text(en, zh, language)
+    }
 }
 
 enum AnalysisModelCatalog {
     static let models: [AnalysisModel] = [
-        .init(id: "gpt-6-luna", name: "GPT-6 Luna", service: .separateOpenAI, modes: [.disabled, .low, .medium, .high, .xhigh, .max]),
-        .init(id: "gpt-6-sol", name: "GPT-6 Sol", service: .separateOpenAI, modes: [.disabled, .low, .medium, .high, .xhigh, .max]),
-        .init(id: "gpt-6.1-sol", name: "GPT-6.1 Sol", service: .separateOpenAI, modes: [.low, .medium, .high, .xhigh, .max]),
-        .init(id: "deepseek-flash", name: "DeepSeek V4.1 Flash", service: .deepSeek, modes: [.disabled, .low, .high, .max]),
-        .init(id: "qwen3.8-flash", name: "Qwen3.8 Flash", service: .qwen, modes: [.disabled, .low, .medium, .xhigh]),
-        .init(id: "glm-5.3-flash", name: "GLM-5.3 Flash", service: .glm, modes: [.low, .high, .max]),
-        .init(id: "glm-5.3-flashx", name: "GLM-5.3 FlashX", service: .glm, modes: [.low, .high, .max]),
-        .init(id: "kimi-k2.6", name: "Kimi K2.6", service: .kimi, modes: [.disabled, .enabled]),
-        .init(id: "kimi-k3", name: "Kimi K3", service: .kimi, modes: [.low, .high, .max])
+        .init(id: "gpt-6-luna", name: "GPT-6 Luna", service: .separateOpenAI,
+              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6-sol", name: "GPT-6 Sol", service: .separateOpenAI,
+              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6.1-sol", name: "GPT-6.1 Sol", service: .separateOpenAI,
+              modes: [.low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              processingModes: [.standard, .fast, .ultrafast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6.2-sol", name: "GPT-6.2 Sol", service: .separateOpenAI,
+              modes: [.low, .medium, .high, .xhigh, .max], recommendedThinking: .low,
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "gpt-6.1-terra", name: "GPT-6.1 Terra", service: .separateOpenAI,
+              modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .disabled,
+              processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", service: .deepSeek,
+              modes: [.disabled, .low, .high, .max], recommendedThinking: .disabled,
+              processingModes: [.standard], wireStyle: .deepSeekToggleAndEffort,
+              thinkingAliases: [.medium: .high, .xhigh: .high]),
+        .init(id: "qwen3.8-flash", name: "Qwen3.8 Flash", service: .qwen,
+              modes: [.disabled, .low, .medium, .xhigh], recommendedThinking: .disabled,
+              processingModes: [.standard], wireStyle: .qwenToggleAndEffort,
+              thinkingAliases: [.high: .xhigh, .max: .xhigh]),
+        .init(id: "qwen4-max", name: "Qwen4 Max", service: .qwen,
+              modes: [.disabled, .low, .high, .xhigh], recommendedThinking: .disabled,
+              processingModes: [.standard], wireStyle: .qwenToggleAndEffort,
+              thinkingAliases: [.max: .xhigh]),
+        .init(id: "glm-5.3-flash", name: "GLM-5.3 Flash", service: .glm,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .glmToggleAndEffort, thinkingAliases: [:]),
+        .init(id: "glm-5.3-flashx", name: "GLM-5.3 FlashX", service: .glm,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .glmToggleAndEffort, thinkingAliases: [:]),
+        .init(id: "kimi-k2.6", name: "Kimi K2.6", service: .kimi,
+              modes: [.disabled, .enabled], recommendedThinking: .disabled,
+              processingModes: [.standard], wireStyle: .kimiToggleOnly,
+              thinkingAliases: [.low: .enabled, .medium: .enabled, .high: .enabled, .xhigh: .enabled, .max: .enabled],
+              deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro.",
+              deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro。"),
+        .init(id: "kimi-k3", name: "Kimi K3", service: .kimi,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
+        .init(id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", service: .kimi,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
+        .init(id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed", service: .kimi,
+              modes: [.low, .high, .max], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:])
     ]
     static func models(for service: ReasoningService) -> [AnalysisModel] {
         models.filter { $0.service == (service == .sharedOpenAI ? .separateOpenAI : service) }
     }
     static func model(_ id: String, service: ReasoningService) -> AnalysisModel? {
         models(for: service).first { $0.id == id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    }
+    static func processingModes(for id: String, service: ReasoningService) -> [AnalysisProcessing] {
+        model(id, service: service)?.processingModes ?? []
     }
     static func recommended(for service: ReasoningService) -> AnalysisModel? {
         switch service {
@@ -38,10 +102,7 @@ enum AnalysisModelCatalog {
     static func normalized(_ value: AnalysisThinking, model id: String, service: ReasoningService) -> AnalysisThinking {
         guard let model = model(id, service: service) else { return .modelDefault }
         if model.modes.contains(value) { return value }
-        // Documented compatibility aliases are not additional API capabilities.
-        if id == "kimi-k2.6", value != .modelDefault { return .enabled }
-        if service == .qwen, [.high, .max].contains(value) { return .xhigh }
-        if service == .deepSeek, [.medium, .xhigh].contains(value) { return .high }
+        if let mapped = model.thinkingAliases[value], model.modes.contains(mapped) { return mapped }
         return model.recommendedThinking
     }
     static func normalized(_ value: String, model: String, service: ReasoningService) -> AnalysisThinking {
@@ -124,7 +185,7 @@ extension AppSettings {
     }
     var isOpenAIAnalysis: Bool { reasoningService == .sharedOpenAI || reasoningService == .separateOpenAI }
     var supportsOpenAIFast: Bool {
-        isOpenAIAnalysis && ["gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol"].contains(analysisModel)
+        isOpenAIAnalysis && (AnalysisModelCatalog.model(analysisModel, service: reasoningService)?.supportsFastProcessing ?? false)
     }
     var usesOpenAIFast: Bool { analysisProcessing == .fast }
     /// Explicit provider selection in the model chooser applies its recommendation.

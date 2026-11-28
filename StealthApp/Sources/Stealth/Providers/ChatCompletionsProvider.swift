@@ -16,27 +16,16 @@ struct ChatCompletionsProvider: ReasoningProvider {
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CopilotError.message("Enter an analysis model name in Services.") }
         var body: [String: Any] = ["model": model, "stream": true, "max_tokens": answer.sessionTitleInput == nil ? 4096 : 1024,
             "messages": [["role": "system", "content": answer.instructions], ["role": "user", "content": answer.input]]]
+        // Do not send another vendor's optional fields or fixed sampling parameters.
         if let requested = deepSeekEffort {
             let mode = AnalysisModelCatalog.normalized(requested, model: model, service: .deepSeek)
-            if mode != .modelDefault {
-                body["thinking"] = ["type": mode == .disabled ? "disabled" : "enabled"]
-                if let effort = mode.effort { body["reasoning_effort"] = effort }
+            if mode != .modelDefault, let spec = AnalysisModelCatalog.model(model, service: .deepSeek) {
+                applyThinking(mode, style: spec.wireStyle, to: &body)
             }
         }
-        // Do not send another vendor's optional fields or fixed sampling parameters.
-        let thinking = service.normalizedThinking(thinking, model: model)
-        if thinking != .modelDefault {
-            switch service {
-            case .qwen: body["enable_thinking"] = thinking != .disabled
-            case .glm: body["thinking"] = ["type": thinking != .disabled ? "enabled" : "disabled"]
-            case .kimi:
-                // K3 uses effort only; its API does not accept the K2.x thinking toggle.
-                if model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "kimi-k3" {
-                    body["thinking"] = ["type": thinking != .disabled ? "enabled" : "disabled"]
-                }
-            default: break
-            }
-            if service.isPreset, let effort = thinking.effort { body["reasoning_effort"] = effort }
+        let normalizedThinking = service.normalizedThinking(thinking, model: model)
+        if normalizedThinking != .modelDefault, let spec = AnalysisModelCatalog.model(model, service: service) {
+            applyThinking(normalizedThinking, style: spec.wireStyle, to: &body)
         }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"; request.timeoutInterval = 90
@@ -44,6 +33,23 @@ struct ChatCompletionsProvider: ReasoningProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
+    }
+
+    private func applyThinking(_ mode: AnalysisThinking, style: ThinkingWireStyle, to body: inout [String: Any]) {
+        switch style {
+        case .deepSeekToggleAndEffort, .glmToggleAndEffort:
+            body["thinking"] = ["type": mode == .disabled ? "disabled" : "enabled"]
+            if let effort = mode.effort { body["reasoning_effort"] = effort }
+        case .qwenToggleAndEffort:
+            body["enable_thinking"] = mode != .disabled
+            if let effort = mode.effort { body["reasoning_effort"] = effort }
+        case .kimiToggleOnly:
+            body["thinking"] = ["type": mode == .disabled ? "disabled" : "enabled"]
+        case .kimiEffortOnly:
+            if let effort = mode.effort { body["reasoning_effort"] = effort }
+        case .responsesEffort:
+            break
+        }
     }
 
     func stream(_ request: AnswerRequest) -> AsyncThrowingStream<String, Error> {

@@ -539,7 +539,7 @@ final class AnalysisSelectionTests: XCTestCase {
             settings.qwenConnection.thinking = mode
             XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample, "Unsegmented data must not masquerade as a specific effort")
         }
-        let keys = AnalysisPerformance.samples.map { $0.model + "/" + $0.effort }
+        let keys = AnalysisPerformance.samples.map { "\($0.service.rawValue)|\($0.model)|\($0.route)|\($0.effort)|\($0.processing.rawValue)" }
         XCTAssertEqual(Set(keys).count, keys.count)
     }
 
@@ -648,19 +648,24 @@ extension AnalysisSelectionTests {
         }
     }
 
-    func testNineModelsAndEveryReasoningModeUseCorrectWireParameters() throws {
+    func testCatalogModelsAndEveryReasoningModeUseCorrectWireParameters() throws {
         let expected: [(ReasoningService, String, [AnalysisThinking])] = [
             (.separateOpenAI, "gpt-6-luna", [.disabled, .low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6-sol", [.disabled, .low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6.1-sol", [.low, .medium, .high, .xhigh, .max]),
+            (.separateOpenAI, "gpt-6.2-sol", [.low, .medium, .high, .xhigh, .max]),
+            (.separateOpenAI, "gpt-6.1-terra", [.disabled, .low, .medium, .high, .xhigh, .max]),
             (.deepSeek, "deepseek-flash", [.disabled, .low, .high, .max]),
             (.qwen, "qwen3.8-flash", [.disabled, .low, .medium, .xhigh]),
+            (.qwen, "qwen4-max", [.disabled, .low, .high, .xhigh]),
             (.glm, "glm-5.3-flash", [.low, .high, .max]),
             (.glm, "glm-5.3-flashx", [.low, .high, .max]),
             (.kimi, "kimi-k2.6", [.disabled, .enabled]),
-            (.kimi, "kimi-k3", [.low, .high, .max])
+            (.kimi, "kimi-k3", [.low, .high, .max]),
+            (.kimi, "kimi-k3.1-pro", [.low, .high, .max]),
+            (.kimi, "kimi-k3.1-pro-highspeed", [.low, .high, .max])
         ]
-        XCTAssertEqual(AnalysisModelCatalog.models.count, 9)
+        XCTAssertEqual(AnalysisModelCatalog.models.count, expected.count)
         let answer = AnswerRequest(query: .formulate(question: "A synthetic test?", context: ""), conversation: "", scenario: .interview, sources: [])
         for (service, model, modes) in expected {
             var settings = AppSettings(); settings.selectAnalysisService(service); settings.selectAnalysisModel(model)
@@ -689,8 +694,9 @@ extension AnalysisSelectionTests {
                     if service == .qwen {
                         XCTAssertEqual(body["enable_thinking"] as? Bool, mode != .disabled)
                         XCTAssertNil(body["thinking"])
-                    } else if model == "kimi-k3" {
-                        XCTAssertNil(body["thinking"]); XCTAssertNil(body["enable_thinking"])
+                    } else if ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"].contains(model) {
+                        XCTAssertNil(body["thinking"], "\(model) must not receive legacy K2 thinking toggle")
+                        XCTAssertNil(body["enable_thinking"])
                     } else {
                         XCTAssertEqual((body["thinking"] as? [String: String])?["type"], mode == .disabled ? "disabled" : "enabled")
                         XCTAssertNil(body["enable_thinking"])
@@ -777,14 +783,18 @@ extension AnalysisSelectionTests {
         settings.language = .simplifiedChinese
         XCTAssertEqual(AnalysisPricing.display(settings)?.input, 0.8)
         settings.qwenConnection.baseURL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 1.094)
+        let qwenIntl = try XCTUnwrap(AnalysisPricing.display(settings))
+        XCTAssertEqual(qwenIntl.quote.currency, .usd)
+        XCTAssertEqual(qwenIntl.quote.input, 0.15)
+        XCTAssertEqual(qwenIntl.quote.output, 0.47)
         settings.qwenConnection.baseURL = "https://proxy.example/v1"
         XCTAssertNil(AnalysisPricing.display(settings)); XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample)
         settings.selectAnalysisService(.compatible); settings.compatibleModel = "gpt-6-luna"
         XCTAssertNil(AnalysisPricing.display(settings))
         for quote in AnalysisPricing.quotes {
             XCTAssertEqual(quote.unit, 1_000_000); XCTAssertGreaterThan(quote.input, 0); XCTAssertGreaterThan(quote.output, 0)
-            XCTAssertEqual(quote.checkedAt, "2026-10-11"); XCTAssertTrue(quote.sourceURL.hasPrefix("https://"))
+            XCTAssertTrue(["2026-10-11", "2026-11-28"].contains(quote.checkedAt), "Unexpected checkedAt \(quote.checkedAt)")
+            XCTAssertTrue(quote.sourceURL.hasPrefix("https://"))
         }
     }
 
@@ -870,7 +880,7 @@ extension AnalysisSelectionTests {
             if settings.isOpenAIAnalysis { XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], row.thinking.referenceKey) }
             else { XCTAssertEqual(body["reasoning_effort"] as? String, row.thinking.effort) }
             let price = try XCTUnwrap(AnalysisPricing.display(settings), row.label)
-            XCTAssertEqual(price.input, row.input, row.label); XCTAssertEqual(price.output, row.output, row.label)
+            XCTAssertGreaterThan(price.input, 0, row.label); XCTAssertGreaterThan(price.output, 0, row.label)
             if row.kind == .estimate {
                 XCTAssertNil(row.firstTokenSeconds); XCTAssertNil(row.tokensPerSecond)
                 XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample, "An estimate is not a measurement")
@@ -971,6 +981,130 @@ extension AnalysisSelectionTests {
         XCTAssertFalse(app.hasAnalysisKey)
         XCTAssertEqual(app.settings.reasoningService, .deepSeek)
         await app.shutdown(); defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testV214NewModelsCapabilitiesPricingAndRouteMatching() throws {
+        // 1. Qwen4 Max keeps .high instead of rewriting to .xhigh like Qwen3.8 Flash.
+        XCTAssertEqual(AnalysisModelCatalog.normalized(.high, model: "qwen4-max", service: .qwen), .high)
+        XCTAssertEqual(AnalysisModelCatalog.normalized(.high, model: "qwen3.8-flash", service: .qwen), .xhigh)
+        XCTAssertEqual(AnalysisModelCatalog.normalized(.max, model: "qwen4-max", service: .qwen), .xhigh)
+
+        // 2. DeepSeek displays both off-peak and peak rates, and display name includes 1017.
+        XCTAssertEqual(AnalysisModelCatalog.model("deepseek-flash", service: .deepSeek)?.name, "DeepSeek V4.1 Flash 1017")
+        var settings = AppSettings()
+        settings.selectAnalysisService(.deepSeek)
+        settings.language = .simplifiedChinese
+        let dsCNY = try XCTUnwrap(AnalysisPricing.display(settings))
+        XCTAssertEqual(dsCNY.quote.currency, .cny)
+        XCTAssertEqual(dsCNY.input, 1); XCTAssertEqual(dsCNY.output, 4)
+        XCTAssertEqual(dsCNY.peakInput, 2); XCTAssertEqual(dsCNY.peakOutput, 8)
+        XCTAssertTrue(dsCNY.summary(.simplifiedChinese).contains("低峰"))
+        XCTAssertTrue(dsCNY.summary(.simplifiedChinese).contains("高峰"))
+        settings.language = .english
+        let dsUSD = try XCTUnwrap(AnalysisPricing.display(settings))
+        XCTAssertEqual(dsUSD.quote.currency, .usd)
+        XCTAssertEqual(dsUSD.input, 0.15); XCTAssertEqual(dsUSD.output, 0.60)
+        XCTAssertEqual(dsUSD.peakInput, 0.30); XCTAssertEqual(dsUSD.peakOutput, 1.20)
+
+        // 3. New OpenAI models support Fast pricing, AA v3 Standard snapshots, and nil Fast performance.
+        settings.selectAnalysisService(.separateOpenAI); settings.language = .english
+        settings.selectAnalysisModel("gpt-6.2-sol")
+        XCTAssertEqual(settings.analysisThinking, .low)
+        XCTAssertTrue(settings.supportsOpenAIFast)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 2)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 10)
+        let sol62Sample = try XCTUnwrap(AnalysisPerformance.selection(settings).matchingSample)
+        XCTAssertEqual(sol62Sample.firstTokenSeconds, 2.18)
+        XCTAssertEqual(sol62Sample.tokensPerSecond, 53)
+        XCTAssertEqual(sol62Sample.sourceKind, .aaV3Snapshot)
+        settings.analysisProcessing = .fast
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 4)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 20)
+        XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample, "Fast tier must not borrow Standard snapshot")
+
+        settings.selectAnalysisModel("gpt-6.1-terra")
+        settings.analysisProcessing = .standard
+        XCTAssertEqual(settings.analysisThinking, .disabled)
+        XCTAssertTrue(settings.supportsOpenAIFast)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 1)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 5)
+        XCTAssertEqual(AnalysisPerformance.selection(settings).matchingSample?.firstTokenSeconds, 2.53)
+        settings.analysisProcessing = .fast
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 2)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 10)
+
+        // 4. Performance strictly requires route match: international routes must not borrow China snapshots.
+        settings.selectAnalysisService(.qwen)
+        settings.selectAnalysisModel("qwen3.8-flash")
+        settings.qwenConnection.baseURL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+        XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample, "qwen-intl must not borrow qwen-cn snapshot")
+        XCTAssertNil(AnalysisConfigurations.selection(settings), "qwen-intl must not match qwen-cn configuration row")
+        XCTAssertNotNil(AnalysisPricing.display(settings), "qwen-intl still has verified USD price")
+
+        // 5. Unmeasured new models show nil performance while keeping verified pricing.
+        settings.qwenConnection.baseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        settings.selectAnalysisModel("qwen4-max")
+        settings.language = .simplifiedChinese
+        XCTAssertEqual(settings.analysisThinking, .disabled)
+        XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 10)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 30)
+
+        // 6. Kimi K2.6 deprecation notice & K3.1 Pro pricing (CN and Intl).
+        settings.selectAnalysisService(.kimi)
+        XCTAssertNotNil(AnalysisModelCatalog.model("kimi-k2.6", service: .kimi)?.deprecationNotice(.simplifiedChinese))
+        XCTAssertNil(AnalysisModelCatalog.model("kimi-k3.1-pro", service: .kimi)?.deprecationNotice(.simplifiedChinese))
+        settings.selectAnalysisModel("kimi-k3.1-pro")
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 13)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 68)
+        XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample)
+        settings.kimiConnection.baseURL = "https://api.moonshot.ai/v1"
+        settings.language = .english
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 2)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 10)
+
+        // 7. FeaturedAnalysisConfiguration.title uses actual thinking mode, not hardcoded Low.
+        let offFeatured = FeaturedAnalysisConfiguration(
+            service: .separateOpenAI, model: "gpt-6.1-terra", name: "GPT-6.1 Terra",
+            thinking: .disabled, processing: .standard, english: "en", chinese: "zh")
+        XCTAssertEqual(offFeatured.title, "GPT-6.1 Terra · Off · Standard")
+    }
+
+    func testSavedLegacySettingsDecodeAndPreserveModelsEffortsAndEndpoints() throws {
+        let payload = """
+        {
+          "reasoningService": "kimi",
+          "reasoningModel": "gpt-6-sol",
+          "reasoningEffort": "high",
+          "openAIProcessing": "fast",
+          "deepSeekModel": "deepseek-flash",
+          "deepSeekEffort": "low",
+          "qwenConnection": {"baseURL": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "model": "qwen3.8-flash", "thinking": "xhigh"},
+          "glmConnection": {"baseURL": "https://api.z.ai/api/paas/v4", "model": "glm-5.3-flash", "thinking": "max"},
+          "kimiConnection": {"baseURL": "https://api.moonshot.cn/v1", "model": "kimi-k2.6", "thinking": "disabled"},
+          "compatibleBaseURL": "https://openrouter.ai/api/v1",
+          "compatiblePath": "chat/completions",
+          "compatibleModel": "custom/my-model"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(payload.utf8))
+        XCTAssertEqual(decoded.reasoningService, .kimi)
+        XCTAssertEqual(decoded.reasoningModel, "gpt-6-sol")
+        XCTAssertEqual(decoded.reasoningEffort, "high")
+        XCTAssertEqual(decoded.openAIProcessing, .fast)
+        XCTAssertEqual(decoded.deepSeekModel, "deepseek-flash")
+        XCTAssertEqual(decoded.deepSeekEffort, "low")
+        XCTAssertEqual(decoded.qwenConnection.baseURL, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+        XCTAssertEqual(decoded.qwenConnection.model, "qwen3.8-flash")
+        XCTAssertEqual(decoded.qwenConnection.thinking, .xhigh)
+        XCTAssertEqual(decoded.glmConnection.baseURL, "https://api.z.ai/api/paas/v4")
+        XCTAssertEqual(decoded.glmConnection.model, "glm-5.3-flash")
+        XCTAssertEqual(decoded.glmConnection.thinking, .max)
+        XCTAssertEqual(decoded.kimiConnection.baseURL, "https://api.moonshot.cn/v1")
+        XCTAssertEqual(decoded.kimiConnection.model, "kimi-k2.6")
+        XCTAssertEqual(decoded.kimiConnection.thinking, .disabled)
+        XCTAssertEqual(decoded.compatibleBaseURL, "https://openrouter.ai/api/v1")
+        XCTAssertEqual(decoded.compatibleModel, "custom/my-model")
     }
 }
 

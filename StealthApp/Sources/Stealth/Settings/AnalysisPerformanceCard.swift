@@ -9,6 +9,16 @@ struct AnalysisMetrics: View {
     private var reference: AnalysisConfiguration? { AnalysisConfigurations.selection(settings) }
     private var sample: AnalysisPerformanceSample? { AnalysisPerformance.selection(settings).matchingSample }
     private var price: AnalysisPriceDisplay? { AnalysisPricing.display(settings) }
+    private var displayedTTFT: String? {
+        if let reference { return reference.ttft }
+        if let sample { return String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), sample.firstTokenSeconds) }
+        return nil
+    }
+    private var displayedSpeed: String? {
+        if let reference { return reference.speed }
+        if let sample { return String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), sample.tokensPerSecond) }
+        return nil
+    }
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -30,13 +40,24 @@ struct AnalysisMetrics: View {
                         Link(reference.source, destination: url)
                         Text("· " + reference.date)
                     }
-                } else { Text(b("No reference data", "暂无参考数据")) }
+                } else if let sample {
+                    if sample.productReference {
+                        Text(b("Reference data from the community", "参考数据来自社区"))
+                    } else if let url = URL(string: sample.url) {
+                        Link(sample.source, destination: url)
+                        Text("· " + sample.capturedAt)
+                    }
+                } else { Text(b("No data for this configuration", "暂无同配置数据")) }
                 Spacer(minLength: 0)
                 Button(b("Sources & pricing details", "数据与计费说明")) { showDetails = true }
                     .buttonStyle(.plain).foregroundStyle(LC.accent)
                     .popover(isPresented: $showDetails, arrowEdge: .bottom) { details.padding(18).frame(width: 390) }
                     .accessibilityIdentifier("analysis-reference-details")
             }.font(.system(size: 10)).foregroundStyle(.secondary)
+            if let peakNote = price?.peakNote(settings.language) {
+                Text(peakNote)
+                    .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Text(b("With thinking on in open-source models, the visible answer may arrive much later than the first token. Network, region, load and request content affect actual speed.", "开源模型开启思考后，回答文字可能明显晚于首 Token；实际速度受网络、地区、负载及请求内容影响。"))
                 .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if settings.analysisModel == "kimi-k2.6", settings.analysisThinking == .enabled, let seconds = sample?.firstAnswerSeconds {
@@ -65,12 +86,12 @@ struct AnalysisMetrics: View {
             .font(.system(size: 10)).foregroundStyle(.secondary)
     }
     private var latencyValue: some View {
-        ratedValue(reference?.ttft, suffix: " s", classify: AnalysisMetricTier.latency,
+        ratedValue(displayedTTFT, suffix: " s", classify: AnalysisMetricTier.latency,
                    explanation: b("First-token reference: fast ≤1.5 s; moderate >1.5–3.5 s; slow >3.5 s.",
                                   "首 Token 参考：很快 ≤1.5 秒；中等 >1.5–3.5 秒；较慢 >3.5 秒。"), latency: true)
     }
     private var generationValue: some View {
-        ratedValue(reference?.speed, suffix: " tok/s", classify: AnalysisMetricTier.generation,
+        ratedValue(displayedSpeed, suffix: " tok/s", classify: AnalysisMetricTier.generation,
                    explanation: b("Generation reference: fast ≥100 tok/s; moderate ≥50 and <100; slow <50.",
                                   "生成速度参考：很快 ≥100 tok/s；中等 ≥50 且 <100；较慢 <50。"))
     }
@@ -115,7 +136,7 @@ struct AnalysisMetrics: View {
         } else if let value {
             StaggeredBlurNumber(value, suffix: suffix, size: 21, leadingAligned: true, compactWidth: true)
         } else {
-            Text(b("No reference data", "暂无参考数据")).font(.system(size: 12, weight: .semibold))
+            Text(b("No data for this configuration", "暂无同配置数据")).font(.system(size: 12, weight: .semibold))
         }
     }
     private func priceValue(_ title: String, amount: Double, currency: AnalysisCurrency) -> some View {
@@ -136,17 +157,28 @@ struct AnalysisMetrics: View {
                 if let url = URL(string: reference.sourceURL), !reference.sourceURL.isEmpty {
                     Link(b("Reference basis", "参考依据"), destination: url)
                 }
-            } else { Text(b("No reliable data for this model, effort and endpoint.", "当前模型、推理档位及端点暂无可靠参考数据。")) }
+            } else if let sample {
+                Text(sample.source + " · " + sample.capturedAt)
+                Text(sample.sourceKind.label(settings.language)).foregroundStyle(.secondary)
+                Text(sample.method).foregroundStyle(.secondary)
+                if let url = URL(string: sample.url), !sample.url.isEmpty {
+                    Link(b("Reference basis", "参考依据"), destination: url)
+                }
+            } else { Text(b("No data for this exact model, effort, processing tier and endpoint.", "当前模型、推理档位、处理档位及端点暂无同配置数据。")) }
             Divider()
             Text(b("Price per 1,000,000 tokens", "每 100 万 Token 价格")).font(.headline)
             if let price {
-                Text(b("Original quote: ", "原始报价：") + "\(price.quote.currency.rawValue) \(price.quote.input) / \(price.quote.output)" + b(" · input / output", " · 输入 / 输出"))
+                if let peakIn = price.quote.peakInput, let peakOut = price.quote.peakOutput {
+                    Text(b("Original quote: ", "原始报价：") + "\(price.quote.currency.rawValue) \(price.quote.input) / \(price.quote.output)" + b(" (off-peak) · ", "（低峰）· ") + "\(price.quote.currency.rawValue) \(peakIn) / \(peakOut)" + b(" (peak)", "（高峰）"))
+                } else {
+                    Text(b("Original quote: ", "原始报价：") + "\(price.quote.currency.rawValue) \(price.quote.input) / \(price.quote.output)" + b(" · input / output", " · 输入 / 输出"))
+                }
                 Text(price.quote.conditions(settings.language)).foregroundStyle(.secondary)
                 Link(b("Provider pricing · snapshot ", "服务商计费 · 价格快照 ") + price.quote.checkedAt, destination: URL(string: price.quote.sourceURL)!)
                 if let fx = price.exchangeRate {
                     Text(b("Converted for display: 1 USD = ", "展示金额按汇率换算：1 USD = ") + String(format: "%.6f CNY", fx.cnyPerUSD))
                     Link("ECB · " + fx.date, destination: URL(string: fx.sourceURL)!)
-                } else { Text(b("Shown in the source table’s currency.", "当前按参考表的原币种展示。")) }
+                } else { Text(b("Shown in the provider’s original currency.", "当前按服务商原币种展示。")) }
             } else { Text(b("Price not verified for this model and endpoint. Check your provider's billing page.", "该模型与端点的价格待确认，请查阅服务商计费页面。")) }
             Text(b("Deeper thinking can consume more output tokens. Equal unit prices do not mean equal request cost.", "更深推理可能消耗更多输出 Token；相同单价不代表相同请求成本。"))
                 .foregroundStyle(.secondary)

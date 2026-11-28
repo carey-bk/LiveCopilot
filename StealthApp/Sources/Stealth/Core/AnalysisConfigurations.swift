@@ -44,23 +44,24 @@ struct FeaturedAnalysisConfiguration {
     let service: ReasoningService
     let model: String
     let name: String
+    let thinking: AnalysisThinking
     let processing: AnalysisProcessing
     let english: String
     let chinese: String
-    var title: String { name + " · Low · " + processing.name }
+    var title: String { name + " · " + thinking.menuName + " · " + processing.name }
 }
 
 /// Offline, reviewed import of the owner's 58-row CSV. Estimates remain ranges;
 /// they are never converted into measurements or first-visible-answer promises.
 enum AnalysisConfigurations {
     static let featured: [FeaturedAnalysisConfiguration] = [
-        .init(service: .separateOpenAI, model: "gpt-6-sol", name: "GPT-6 Sol", processing: .fast,
+        .init(service: .separateOpenAI, model: "gpt-6-sol", name: "GPT-6 Sol", thinking: .low, processing: .fast,
               english: "Strong reasoning balanced with response speed, for technical interviews.", chinese: "推理能力强，兼顾响应速度，适合专业技术面试。"),
-        .init(service: .separateOpenAI, model: "gpt-6-luna", name: "GPT-6 Luna", processing: .fast,
+        .init(service: .separateOpenAI, model: "gpt-6-luna", name: "GPT-6 Luna", thinking: .low, processing: .fast,
               english: "Fast generation at very low cost, for frequent live questions.", chinese: "高速生成、成本极低，适合高频实时问答。"),
-        .init(service: .deepSeek, model: "deepseek-flash", name: "DeepSeek Flash", processing: .standard,
+        .init(service: .deepSeek, model: "deepseek-flash", name: "DeepSeek Flash", thinking: .low, processing: .standard,
               english: "Excellent Chinese comprehension with balanced speed and value.", chinese: "中文理解出色，速度与性价比兼顾。"),
-        .init(service: .glm, model: "glm-5.3-flashx", name: "GLM-5.3 FlashX", processing: .standard,
+        .init(service: .glm, model: "glm-5.3-flashx", name: "GLM-5.3 FlashX", thinking: .low, processing: .standard,
               english: "Very fast output, for quickly composing longer answers.", chinese: "生成速度极快，适合需要快速组织长回答的场景。")
     ]
     static let all: [AnalysisConfiguration] = {
@@ -68,18 +69,38 @@ enum AnalysisConfigurations {
               let data = try? Data(contentsOf: url), let rows = try? JSONDecoder().decode([AnalysisConfiguration].self, from: data) else { return [] }
         return rows
     }()
+    static func route(for service: ReasoningService) -> String? {
+        switch service {
+        case .sharedOpenAI, .separateOpenAI: return "openai"
+        case .deepSeek: return "deepseek"
+        case .qwen: return "qwen-cn"
+        case .glm: return "glm-cn"
+        case .kimi: return "kimi-cn"
+        case .compatible: return nil
+        }
+    }
     static func rows(model: String) -> [AnalysisConfiguration] { all.filter { $0.model == model } }
     static func selection(_ settings: AppSettings) -> AnalysisConfiguration? {
-        guard settings.analysisStandardRoute != nil else { return nil }
-        return all.first { $0.model == settings.analysisModel && $0.thinking == settings.analysisThinking && $0.processing == settings.analysisProcessing }
+        guard let activeRoute = settings.analysisStandardRoute else { return nil }
+        let normalizedService: ReasoningService = settings.reasoningService == .sharedOpenAI ? .separateOpenAI : settings.reasoningService
+        return all.first {
+            $0.service == normalizedService &&
+            route(for: $0.service) == activeRoute &&
+            $0.model == settings.analysisModel &&
+            $0.thinking == settings.analysisThinking &&
+            $0.processing == settings.analysisProcessing
+        }
     }
     static func recommended(model: String, thinking: AnalysisThinking, processing: AnalysisProcessing) -> Bool {
-        (thinking == .low && featured.contains { $0.model == model && $0.processing == processing }) ||
+        featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
             all.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing && $0.recommended }
     }
     static func modelIsRecommended(_ model: String) -> Bool { rows(model: model).contains { $0.recommended } }
     static func processingModes(model: String) -> [AnalysisProcessing] {
-        AnalysisProcessing.allCases.filter { mode in rows(model: model).contains { $0.processing == mode } }
+        if let catalogModel = AnalysisModelCatalog.models.first(where: { $0.id == model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }) {
+            return catalogModel.processingModes
+        }
+        return AnalysisProcessing.allCases.filter { mode in rows(model: model).contains { $0.processing == mode } }
     }
     static let topFive = all.filter { $0.rank != nil }.sorted { $0.rank! < $1.rank! }
     static func topReason(_ rank: Int, language: AppLanguage) -> String {
@@ -98,12 +119,12 @@ enum AnalysisConfigurations {
 extension AppSettings {
     var analysisProcessing: AnalysisProcessing {
         get {
-            guard isOpenAIAnalysis, AnalysisConfigurations.processingModes(model: analysisModel).contains(openAIProcessing) else { return .standard }
+            guard isOpenAIAnalysis, AnalysisModelCatalog.processingModes(for: analysisModel, service: reasoningService).contains(openAIProcessing) else { return .standard }
             return openAIProcessing
         }
         set {
             guard isOpenAIAnalysis else { return }
-            openAIProcessing = AnalysisConfigurations.processingModes(model: analysisModel).contains(newValue) ? newValue : .standard
+            openAIProcessing = AnalysisModelCatalog.processingModes(for: analysisModel, service: reasoningService).contains(newValue) ? newValue : .standard
         }
     }
 }
