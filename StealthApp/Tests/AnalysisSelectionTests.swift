@@ -1311,6 +1311,65 @@ extension AnalysisSelectionTests {
         let cancelled = await cancelFlag.wasCancelled
         XCTAssertTrue(cancelled, "Cancelling stream consumer must propagate to underlying HTTP transport")
     }
+
+    /// Opt-in Batch 3 audit renderer: captures the current "Analysis & Answers" Settings page
+    /// with synthetic data only across ZH/EN, min (860) and wide (1080) widths, plus Claude and error states.
+    @MainActor func testRenderAnalysisSettingsPageAudit() async throws {
+        let output = ProcessInfo.processInfo.environment["LIVECOPILOT_UI_ACCEPTANCE"] ?? ""
+        guard !output.isEmpty, !output.hasPrefix("$(") else { throw XCTSkip("Opt-in Batch 3 audit rendering") }
+        let root = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        func render(_ name: String, app: AppCoordinator, size: NSSize) async throws {
+            let view = SettingsView(coordinator: app, initialPage: .services, initialServiceRole: SettingsView.ServiceRole.analysisAndAnswers.rawValue)
+                .preferredColorScheme(.light)
+            let host = NSHostingView(rootView: view)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(120))
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: root.appendingPathComponent(name))
+            window.orderOut(nil)
+        }
+
+        for (tag, language) in [("zh", AppLanguage.simplifiedChinese), ("en", AppLanguage.english)] {
+            let suite = "LiveCopilot-Audit-\(tag)-" + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let app = AppCoordinator(mock: true, emitMockConversation: false, mockDefaults: defaults,
+                                     mockKnowledgeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
+            app.settings.language = language
+            app.settings.selectRecommendedAnalysisService(.separateOpenAI)
+            app.hasAPIKey = true
+            app.hasAnalysisKey = true
+            try await render("settings-analysis-\(tag)-860.png", app: app, size: NSSize(width: 860, height: 920))
+            try await render("settings-analysis-\(tag)-1080.png", app: app, size: NSSize(width: 1080, height: 920))
+
+            // Anthropic (Claude) unconfigured state
+            app.settings.selectRecommendedAnalysisService(.anthropic)
+            app.hasAnalysisKey = false
+            try await render("settings-analysis-\(tag)-claude-860.png", app: app, size: NSSize(width: 860, height: 920))
+
+            // Kimi K2.6 migration notice + connection error state (synthetic)
+            if tag == "zh" {
+                let errSuite = "LiveCopilot-Audit-Err-" + UUID().uuidString
+                let errDefaults = try XCTUnwrap(UserDefaults(suiteName: errSuite))
+                defer { errDefaults.removePersistentDomain(forName: errSuite) }
+                let errApp = AppCoordinator(mock: true, mockReasoning: FailedServiceProbe(), emitMockConversation: false,
+                                            mockDefaults: errDefaults, mockKnowledgeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(errSuite))
+                errApp.settings.language = .simplifiedChinese
+                errApp.settings.selectRecommendedAnalysisService(.kimi)
+                errApp.hasAnalysisKey = true
+                _ = try? await errApp.testAnalysisConnection()
+                try await render("settings-analysis-zh-kimi-error-860.png", app: errApp, size: NSSize(width: 860, height: 920))
+                await errApp.shutdown()
+            }
+            await app.shutdown()
+        }
+    }
 }
 
 private actor StageRecorder {

@@ -97,3 +97,24 @@
 - **Haiku `disabled` 与 Sonnet `between_tools`**：报告指出这两项“可以单独试……两种设置需独立测速”。本批首发统一走标准 `thinking: {"type": "adaptive"}` + `output_config.effort`（`low`/`medium`/`high`/`xhigh`），未提前开放未实测的特殊思考变体。
 - **多 Workspace ID 头**：报告提及多 workspace key 需按规则传 workspace ID；首期保持单 API Key 最小直连路径，暂不增加自定义 workspace ID 输入框（避免在第 3 批重构前改动页面结构）。
 - **Anthropic 品牌图标**：新增矢量 SVG `Resources/ProviderLogos/Anthropic.svg` 以满足 `OnboardingTests.testProviderBrandAssetsAreBundledAndCustomEndpointHasNoVendorLogo` 对所有内置服务商图标的打包校验。
+
+---
+
+## 第 3 批：「分析与回答」页面现状审计与重构方案（未改页面生产代码）
+
+### 改动文件与要点
+- `docs/V2_14_ANALYSIS_PAGE_REDESIGN.md`（新增）
+  - 基于 `NSHostingView` 合成渲染的 7 张现状截图（中英文 × `860×920` 最小宽度与 `1080×920` 宽屏 × OpenAI / Anthropic Claude 未配置态 / Kimi K2.6 停服与连接错误态），完成 6 个维度的现状布局与交互审计。
+  - 给出遵循 `Support/DesignSystem.swift`（`LC.*`）的新页面结构线框、分组服务商与模型选择交互流程、价格/性能卡凹槽布局、推荐与迁移状态去歧义方案、错误 `lcCallout` 强化方案、组件复用/新建清单，以及 4 项待用户确认的决策点。
+- `docs/assets/v2_14_analysis_audit/*.png`（新增 7 张合成现状截图）
+- `StealthApp/Tests/AnalysisSelectionTests.swift`
+  - 新增门控测试 `testRenderAnalysisSettingsPageAudit`（`LIVECOPILOT_UI_ACCEPTANCE` 启用时渲染当前「分析与回答」设置页合成截图；常规测试下自动跳过，不改动任何页面生产代码）。
+
+### 验证命令输出摘要
+- `LIVECOPILOT_UI_ACCEPTANCE=... xcodebuild ... -only-testing:LiveCopilotTests/AnalysisSelectionTests/testRenderAnalysisSettingsPageAudit test`：通过，产出 7 张合成 PNG 截图。
+- `bash StealthApp/scripts/test-core.sh`：通过（100 deterministic checks passed，0 失败）
+- `bash StealthApp/scripts/test-laya-trigger.sh`：通过（32 checks passed，0 失败）
+- `env -u OPENAI_API_KEY xcodebuild -project StealthApp/LiveCopilot.xcodeproj -scheme LiveCopilot -derivedDataPath /tmp/lc-214.noindex test`：通过（Executed 384 tests, with 27 tests skipped and 0 failures，`TEST SUCCEEDED`）
+
+### 当前状态
+- 按计划要求停在第 3 批完成节点，**未改动任何页面重构代码，未开始第 4 批**，等待用户审阅 `docs/V2_14_ANALYSIS_PAGE_REDESIGN.md` 并确认重构方案。
