@@ -172,6 +172,47 @@ enum AnalysisPerformance {
         return .init(effort: effort, sample: sample, matchesConfiguration: sample != nil)
     }
 
+    /// Derived conservative estimate range for OpenAI Fast/Ultrafast when a model has a
+    /// verified Standard snapshot (e.g. gpt-6.2-sol, gpt-6.1-terra) but no separate Fast row.
+    struct ProcessingEstimate: Equatable {
+        let ttft: String
+        let speed: String
+        let source: String
+        let sourceURL: String
+        let date: String
+        let basisEN: String
+        let basisZH: String
+    }
+
+    static func estimatedRange(_ settings: AppSettings) -> ProcessingEstimate? {
+        guard settings.isOpenAIAnalysis, settings.analysisProcessing != .standard else { return nil }
+        var standardSettings = settings
+        standardSettings.openAIProcessing = .standard
+        guard let base = selection(standardSettings).matchingSample else { return nil }
+        let isUltrafast = settings.analysisProcessing == .ultrafast
+        let ttftLo = (base.firstTokenSeconds * (isUltrafast ? 0.30 : 0.55) * 10).rounded() / 10
+        let ttftHi = (base.firstTokenSeconds * (isUltrafast ? 0.65 : 0.90) * 10).rounded() / 10
+        let speedLo = Int((base.tokensPerSecond * (isUltrafast ? 2.0 : 1.3)).rounded())
+        let speedHi = Int((base.tokensPerSecond * (isUltrafast ? 3.5 : 2.0)).rounded())
+        let ttft = String(format: "%.1f–%.1f", locale: Locale(identifier: "en_US_POSIX"), ttftLo, ttftHi)
+        let speed = "\(speedLo)–\(speedHi)"
+        return ProcessingEstimate(
+            ttft: ttft,
+            speed: speed,
+            source: "OpenAI",
+            sourceURL: isUltrafast
+                ? "https://developers.openai.com/api/docs/guides/ultrafast-mode"
+                : "https://developers.openai.com/api/docs/guides/priority-processing",
+            date: base.capturedAt,
+            basisEN: isUltrafast
+                ? "Estimated conservatively from the Standard public snapshot for Ultrafast tier; not a separate measurement."
+                : "Estimated conservatively from the Standard public snapshot for Fast tier (up to ~2x throughput); not a separate measurement.",
+            basisZH: isUltrafast
+                ? "无当前档位独立测速；基于对应 Standard 公开快照按 Ultrafast 档位保守估算，非实测。"
+                : "无当前档位独立测速；基于对应 Standard 公开快照按 Fast 档位（最高约 2x 吞吐）保守估算，非实测。"
+        )
+    }
+
     /// True when the chosen model or reasoning tier is too slow for real-time Q&A
     /// (heavy models or submenu reasoning tiers). UI replaces latency/speed metrics with a warning.
     static func isDiscouragedForRealTime(_ settings: AppSettings) -> Bool {

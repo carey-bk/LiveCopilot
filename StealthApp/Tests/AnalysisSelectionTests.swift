@@ -651,6 +651,41 @@ extension AnalysisSelectionTests {
             XCTAssertNotNil(AnalysisMetricTier.range(row.ttft, classify: AnalysisMetricTier.latency), row.label)
             XCTAssertNotNil(AnalysisMetricTier.range(row.speed, classify: AnalysisMetricTier.generation), row.label)
         }
+        // Fast and Ultrafast estimates must never be slower in tok/s or higher in TTFT than Standard.
+        let byKey = Dictionary(uniqueKeysWithValues: AnalysisConfigurations.all.map { ("\($0.model)|\($0.thinking.rawValue)|\($0.processing.rawValue)", $0) })
+        for row in AnalysisConfigurations.all where row.processing != .standard {
+            let std = byKey["\(row.model)|\(row.thinking.rawValue)|standard"]
+            XCTAssertNotNil(std, row.label)
+            if let std,
+               let stdTTFT = AnalysisMetricTier.bounds(std.ttft),
+               let stdSpeed = AnalysisMetricTier.bounds(std.speed),
+               let rowTTFT = AnalysisMetricTier.bounds(row.ttft),
+               let rowSpeed = AnalysisMetricTier.bounds(row.speed) {
+                XCTAssertLessThanOrEqual(rowTTFT.upperBound, stdTTFT.upperBound, "\(row.label) TTFT must not exceed Standard")
+                XCTAssertGreaterThanOrEqual(rowSpeed.lowerBound, stdSpeed.lowerBound, "\(row.label) speed must not be slower than Standard")
+            }
+            if row.processing == .ultrafast, let fast = byKey["\(row.model)|\(row.thinking.rawValue)|fast"],
+               let fastTTFT = AnalysisMetricTier.bounds(fast.ttft),
+               let fastSpeed = AnalysisMetricTier.bounds(fast.speed),
+               let ultraTTFT = AnalysisMetricTier.bounds(row.ttft),
+               let ultraSpeed = AnalysisMetricTier.bounds(row.speed) {
+                XCTAssertLessThanOrEqual(ultraTTFT.upperBound, fastTTFT.upperBound, "\(row.label) TTFT must not exceed Fast")
+                XCTAssertGreaterThanOrEqual(ultraSpeed.lowerBound, fastSpeed.lowerBound, "\(row.label) speed must not be slower than Fast")
+            }
+        }
+        // Derived estimates for newer OpenAI models (gpt-6.2-sol, gpt-6.1-terra) are also strictly faster than Standard.
+        var settings = AppSettings()
+        settings.selectAnalysisService(.separateOpenAI)
+        settings.selectAnalysisModel("gpt-6.2-sol")
+        settings.openAIProcessing = .fast
+        let sol62Fast = AnalysisPerformance.estimatedRange(settings)
+        XCTAssertNotNil(sol62Fast)
+        XCTAssertGreaterThan(AnalysisMetricTier.bounds(sol62Fast!.speed)!.lowerBound, 53)
+        XCTAssertLessThan(AnalysisMetricTier.bounds(sol62Fast!.ttft)!.upperBound, 2.18)
+        settings.openAIProcessing = .ultrafast
+        let sol62Ultra = AnalysisPerformance.estimatedRange(settings)
+        XCTAssertNotNil(sol62Ultra)
+        XCTAssertGreaterThan(AnalysisMetricTier.bounds(sol62Ultra!.speed)!.lowerBound, AnalysisMetricTier.bounds(sol62Fast!.speed)!.lowerBound)
     }
 
     func testCatalogModelsAndEveryReasoningModeUseCorrectWireParameters() throws {

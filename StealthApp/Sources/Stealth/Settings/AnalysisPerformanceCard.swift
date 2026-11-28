@@ -8,15 +8,21 @@ struct AnalysisMetrics: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var reference: AnalysisConfiguration? { AnalysisConfigurations.selection(settings) }
     private var sample: AnalysisPerformanceSample? { AnalysisPerformance.selection(settings).matchingSample }
+    private var estimate: AnalysisPerformance.ProcessingEstimate? {
+        reference == nil && sample == nil ? AnalysisPerformance.estimatedRange(settings) : nil
+    }
+    private var isEstimate: Bool { reference?.kind == .estimate || estimate != nil }
     private var price: AnalysisPriceDisplay? { AnalysisPricing.display(settings) }
     private var displayedTTFT: String? {
         if let reference { return reference.ttft }
         if let sample { return String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), sample.firstTokenSeconds) }
+        if let estimate { return estimate.ttft }
         return nil
     }
     private var displayedSpeed: String? {
         if let reference { return reference.speed }
         if let sample { return String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), sample.tokensPerSecond) }
+        if let estimate { return estimate.speed }
         return nil
     }
     private var isDiscouragedForRealTime: Bool { AnalysisPerformance.isDiscouragedForRealTime(settings) }
@@ -67,7 +73,10 @@ struct AnalysisMetrics: View {
                 Text(peakNote)
                     .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text(showOpenSourceThinkingCaveat
+            Text(isEstimate
+                 ? b("Estimated range derived from the Standard public snapshot, not a measurement. Actual speed depends on network, region, load and request length.",
+                     "以上为基于 Standard 公开快照推算的加速档位估算区间，非实测；实际速度受网络、地区、负载及请求长度影响。")
+                 : showOpenSourceThinkingCaveat
                  ? b("With thinking on in open-source models, the visible answer may arrive much later than the first token. Public snapshot only; actual speed depends on network, region, load and request content.",
                      "开源模型开启思考后，回答文字可能明显晚于首 Token；以上为公开快照参考（非本机实测），实际速度受网络、地区、负载及请求内容影响。")
                  : b("Public snapshot for reference only, not a local measurement. Actual speed depends on network, region, load and request length.",
@@ -101,6 +110,15 @@ struct AnalysisMetrics: View {
         if let reference {
             if reference.kind == .community {
                 Text(b("Community reference · ", "社区参考 · ") + reference.date)
+            } else if reference.kind == .estimate {
+                if let url = URL(string: reference.sourceURL) {
+                    HStack(spacing: 4) {
+                        Link(reference.source, destination: url)
+                        Text("· " + reference.date + b(" · Estimated from Standard", " · 基于 Standard 估算"))
+                    }
+                } else {
+                    Text(b("Estimated from Standard · ", "基于 Standard 估算 · ") + reference.date)
+                }
             } else if let url = URL(string: reference.sourceURL) {
                 HStack(spacing: 4) {
                     Link(reference.source, destination: url)
@@ -115,6 +133,15 @@ struct AnalysisMetrics: View {
                     Link(sample.source, destination: url)
                     Text("· " + sample.capturedAt + b(" · Public snapshot", " · 公开快照"))
                 }
+            }
+        } else if let estimate {
+            if let url = URL(string: estimate.sourceURL) {
+                HStack(spacing: 4) {
+                    Link(estimate.source, destination: url)
+                    Text("· " + estimate.date + b(" · Estimated from Standard", " · 基于 Standard 估算"))
+                }
+            } else {
+                Text(b("Estimated from Standard · ", "基于 Standard 估算 · ") + estimate.date)
             }
         } else {
             Text(b("No data for this configuration", "暂无同配置数据"))
@@ -136,9 +163,8 @@ struct AnalysisMetrics: View {
     }
     private func ratedValue(_ text: String?, suffix: String, classify: (Double?) -> AnalysisMetricTier?, explanation: String, latency: Bool = false) -> some View {
         let tier = text.flatMap { AnalysisMetricTier.range($0, classify: classify) }
-        let estimate = reference?.kind == .estimate
         let slowWait = latency && (text.flatMap(AnalysisMetricTier.bounds)?.lowerBound ?? 0) > 10
-        let help = explanation + (estimate ? b(" Estimated range, not measured.", " 估算区间，非实测。") : "") +
+        let help = explanation + (isEstimate ? b(" Estimated range, not measured.", " 估算区间，非实测。") : "") +
             (tier == .uncertain ? b(" The range crosses speed tiers; no single rating is assigned.", " 区间跨越多个速度档位，暂不作单一判断。") : "") +
             (slowWait ? b(" Not suitable for real-time Q&A; consider quality-first use.", " 不适合实时问答，适合质量优先场景。") : "")
         return HStack(alignment: .lastTextBaseline, spacing: 6) {
@@ -163,11 +189,11 @@ struct AnalysisMetrics: View {
         } else { Text(b("Price not verified", "价格待确认")).font(.system(size: 14, weight: .medium)) }
     }
     private func metricTitle(_ title: String) -> some View {
-        Text(title + (reference?.kind == .estimate ? b(" · estimate", " · 估算") : ""))
+        Text(title + (isEstimate ? b(" · estimate", " · 估算") : ""))
             .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
     }
     @ViewBuilder private func metricValue(_ value: String?, suffix: String) -> some View {
-        if let value, reference?.kind == .estimate {
+        if let value, isEstimate {
             Text(value + suffix).font(.system(size: 17, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.primary)
                 .contentTransition(.opacity)
@@ -201,6 +227,12 @@ struct AnalysisMetrics: View {
                 Text(sample.sourceKind.label(settings.language)).foregroundStyle(.secondary)
                 Text(sample.method).foregroundStyle(.secondary)
                 if let url = URL(string: sample.url), !sample.url.isEmpty {
+                    Link(b("Reference basis", "参考依据"), destination: url)
+                }
+            } else if let estimate {
+                Text(estimate.source + " · " + estimate.date)
+                Text(b(estimate.basisEN, estimate.basisZH)).foregroundStyle(.secondary)
+                if let url = URL(string: estimate.sourceURL), !estimate.sourceURL.isEmpty {
                     Link(b("Reference basis", "参考依据"), destination: url)
                 }
             } else { Text(b("No data for this exact model, effort, processing tier and endpoint.", "当前模型、推理档位、处理档位及端点暂无同配置数据。")) }
