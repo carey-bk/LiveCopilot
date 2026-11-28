@@ -194,12 +194,28 @@ struct CredentialEditor: View {
     private var checkFeedback: CredentialCheckFeedback? {
         analysis ? coordinator.analysisKeyCheckFeedback : coordinator.liveKeyCheckFeedback
     }
+    private var analysisCardStatus: (text: String, tone: LC.Tone)? {
+        guard analysisLayout else { return nil }
+        let lang = coordinator.settings.language
+        if connectionBusy { return (ServiceGuide.text("Testing…", "测试中…", lang), .accent) }
+        if effectiveFailure != nil { return (ServiceGuide.text("Connection failed", "连接失败", lang), .warning) }
+        if connectionVerified { return (ServiceGuide.text("Verified", "已验证", lang), .success) }
+        if available { return (ServiceGuide.text("Saved", "已保存", lang), .neutral) }
+        return (ServiceGuide.text("Not configured", "未配置", lang), .warning)
+    }
     private func t(_ text: String) -> String { L10n.text(text, language: coordinator.settings.language) }
     var body: some View {
         Group {
             if liveLayout { fields }
             else if onboarding { fields }
-            else { LCSettingsCard("API Key", systemImage: "key", tone: .warning) { fields } }
+            else {
+                LCSettingsCard(analysisLayout
+                               ? ServiceGuide.text("API Key & connection test", "API Key 与连接测试", coordinator.settings.language)
+                               : "API Key",
+                               systemImage: "key", tone: .warning, status: analysisCardStatus) {
+                    fields
+                }
+            }
         }
         .confirmationDialog(t("Remove this service's saved key?"), isPresented: $confirmingRemoval) {
             Button(t("Remove"), role: .destructive) {
@@ -255,9 +271,26 @@ struct CredentialEditor: View {
                 .fixedSize(horizontal: false, vertical: true)
                 }
                 if hasConnectionTest, let failure = effectiveFailure, !connectionBusy {
-                    Text(failure.detail(coordinator.settings.language)).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        .accessibilityIdentifier("credential-connection-failure-detail")
+                    if onboarding {
+                        Text(failure.detail(coordinator.settings.language)).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            .accessibilityIdentifier("credential-connection-failure-detail")
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(failure.title(coordinator.settings.language), systemImage: "exclamationmark.triangle.fill")
+                                .font(.callout.weight(.semibold)).foregroundStyle(LC.warning)
+                            Text(failure.detail(coordinator.settings.language))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                .accessibilityIdentifier("credential-connection-failure-detail")
+                        }
+                        .lcCallout(.warning, padding: 12)
+                        .accessibilityIdentifier("credential-connection-failure-callout")
+                    }
+                }
+                if !onboarding && analysisLayout && !available && !needsAuthorization {
+                    Text(ServiceGuide.text("Save this provider's API key to test the connection and generate answers.", "保存当前服务商的 API Key 后即可测试连接并生成回答。", coordinator.settings.language))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let checkFeedback, !connectionVerified {
                     Label(checkFeedback.message(coordinator.settings.language), systemImage: checkFeedback.symbol)
@@ -270,15 +303,16 @@ struct CredentialEditor: View {
                     Text(ServiceGuide.text("Check key confirms the saved key is accessible in this Mac’s Keychain.", "检查密钥会确认本机钥匙串中的密钥能否读取；", coordinator.settings.language)
                          + (analysisLayout ? (coordinator.settings.language.usesChinese ? "" : " ") + ServiceGuide.text("Testing sends one short example question, without your conversation or documents, and may incur API charges.", "测试仅发送一条简短示例问题，不附带对话或资料，可能产生 API 费用。", coordinator.settings.language) : ""))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if analysisLayout {
+                    Text(ServiceGuide.text("Saved only in macOS Keychain on this Mac, isolated per provider. Testing sends one short example question without your conversation or documents and may incur API charges.",
+                                           "密钥仅保存于本机 macOS 钥匙串并按服务商独立隔离；测试仅发送一条简短示例问题（不附带对话或资料），可能产生少量 API 费用。",
+                                           coordinator.settings.language))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(liveLayout
                          ? ServiceGuide.text("Saved in macOS Keychain on this Mac. Each provider's key is managed separately.", "密钥保存在本机 macOS 钥匙串，各服务商密钥独立管理。", coordinator.settings.language)
                          : t("Saved securely on this Mac and reused on launch."))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if analysisLayout {
-                        Text(ServiceGuide.text("Testing sends one short example question, without your conversation or documents, and may incur API charges.", "测试仅发送一条简短示例问题，不附带对话或资料，可能产生 API 费用。", coordinator.settings.language))
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
                 }
             }
     }
@@ -309,7 +343,7 @@ struct CredentialEditor: View {
                             ProgressView().controlSize(.small)
                             if testingConnection { Button(t("Cancel")) { resetConnectionTest() } }
                         }
-                        if !connectionBusy && (connectionVerified || effectiveFailure != nil) {
+                        if !connectionBusy && (connectionVerified || (onboarding && effectiveFailure != nil)) {
                             OnboardingConnectionFeedback(language: coordinator.settings.language, testing: false,
                                 verified: connectionVerified, saved: available, mock: coordinator.isMock,
                                 failure: effectiveFailure, compact: true)

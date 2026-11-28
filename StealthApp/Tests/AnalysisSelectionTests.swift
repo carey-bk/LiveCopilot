@@ -1312,27 +1312,77 @@ extension AnalysisSelectionTests {
         XCTAssertTrue(cancelled, "Cancelling stream consumer must propagate to underlying HTTP transport")
     }
 
-    /// Opt-in Batch 3 audit renderer: captures the current "Analysis & Answers" Settings page
-    /// with synthetic data only across ZH/EN, min (860) and wide (1080) widths, plus Claude and error states.
+    func testRegionEndpointSwitchingAndOneClickKimiMigration() throws {
+        // 1. Qwen / GLM / Kimi region options switch endpoints, isolate credentials, and update pricing/routes.
+        var settings = AppSettings()
+        settings.language = .english
+        for service in [ReasoningService.qwen, .glm, .kimi] {
+            settings.selectRecommendedAnalysisService(service)
+            let options = service.regionOptions
+            XCTAssertEqual(options.map(\.id), ["cn", "intl"])
+            XCTAssertEqual(settings.selectedAnalysisRegion?.id, "cn")
+            let cnCred = try settings.analysisCredentialReference()
+            let originalModel = settings.analysisModel
+            let originalThinking = settings.analysisThinking
+            settings.selectAnalysisRegion(options[1])
+            XCTAssertEqual(settings.selectedAnalysisRegion?.id, "intl")
+            XCTAssertEqual(settings.analysisModel, originalModel, "Region switch must keep selected model")
+            XCTAssertEqual(settings.analysisThinking, originalThinking, "Region switch must keep thinking mode")
+            let intlCred = try settings.analysisCredentialReference()
+            XCTAssertNotEqual(cnCred, intlCred, "Switching region must isolate Keychain credentials")
+            if service == .qwen {
+                XCTAssertEqual(settings.analysisStandardRoute, "qwen-intl")
+                XCTAssertEqual(AnalysisPricing.display(settings)?.quote.currency, .usd)
+                XCTAssertNil(AnalysisPerformance.selection(settings).matchingSample)
+            }
+            // Custom proxy URL stays unrecognized (nil) rather than overwritten.
+            settings.presetConnection?.baseURL = "https://custom-proxy.example/v1"
+            XCTAssertNil(settings.selectedAnalysisRegion)
+        }
+
+        // 2. One-click Kimi K2.6 migration switches to Kimi K3.1 Pro (Low) while preserving endpoint & credential.
+        var kimi = AppSettings()
+        kimi.selectRecommendedAnalysisService(.kimi)
+        kimi.selectAnalysisRegion(ReasoningService.kimi.regionOptions[1]) // .ai intl
+        XCTAssertEqual(kimi.analysisModel, "kimi-k2.6")
+        let beforeURL = kimi.kimiConnection.baseURL
+        let beforeCred = try kimi.analysisCredentialReference()
+        kimi.migrateDeprecatedAnalysisModel()
+        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro")
+        XCTAssertEqual(kimi.analysisThinking, .low)
+        XCTAssertEqual(kimi.kimiConnection.baseURL, beforeURL)
+        XCTAssertEqual(try kimi.analysisCredentialReference(), beforeCred)
+
+        // Non-deprecated models are untouched.
+        kimi.migrateDeprecatedAnalysisModel()
+        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro")
+    }
+
+    /// Opt-in Batch 3/4 audit renderer: captures the "Analysis & Answers" Settings page and Onboarding
+    /// with synthetic data only across ZH/EN, min (860) and wide (1080) widths, plus Claude, Qwen region and error states.
     @MainActor func testRenderAnalysisSettingsPageAudit() async throws {
         let output = ProcessInfo.processInfo.environment["LIVECOPILOT_UI_ACCEPTANCE"] ?? ""
-        guard !output.isEmpty, !output.hasPrefix("$(") else { throw XCTSkip("Opt-in Batch 3 audit rendering") }
+        guard !output.isEmpty, !output.hasPrefix("$(") else { throw XCTSkip("Opt-in Batch 3/4 audit rendering") }
         let root = URL(fileURLWithPath: output)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
-        func render(_ name: String, app: AppCoordinator, size: NSSize) async throws {
-            let view = SettingsView(coordinator: app, initialPage: .services, initialServiceRole: SettingsView.ServiceRole.analysisAndAnswers.rawValue)
-                .preferredColorScheme(.light)
-            let host = NSHostingView(rootView: view)
+        func renderView<V: View>(_ name: String, view: V, size: NSSize) async throws {
+            let host = NSHostingView(rootView: view.preferredColorScheme(.light))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = host
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(120))
             host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.bounds.size, size, "Rendered view overflowed target window bounds for \(name)")
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: root.appendingPathComponent(name))
             window.orderOut(nil)
+        }
+
+        func render(_ name: String, app: AppCoordinator, size: NSSize) async throws {
+            let view = SettingsView(coordinator: app, initialPage: .services, initialServiceRole: SettingsView.ServiceRole.analysisAndAnswers.rawValue)
+            try await renderView(name, view: view, size: size)
         }
 
         for (tag, language) in [("zh", AppLanguage.simplifiedChinese), ("en", AppLanguage.english)] {
@@ -1352,6 +1402,18 @@ extension AnalysisSelectionTests {
             app.settings.selectRecommendedAnalysisService(.anthropic)
             app.hasAnalysisKey = false
             try await render("settings-analysis-\(tag)-claude-860.png", app: app, size: NSSize(width: 860, height: 920))
+
+            // Qwen with regional endpoint switcher
+            app.settings.selectRecommendedAnalysisService(.qwen)
+            app.hasAnalysisKey = true
+            try await render("settings-analysis-\(tag)-qwen-region-860.png", app: app, size: NSSize(width: 860, height: 920))
+
+            // Onboarding analysis step with unified featured recommendations
+            app.settings.selectRecommendedAnalysisService(.separateOpenAI)
+            app.onboarding.state.step = .analysis
+            try await renderView("onboarding-analysis-\(tag)-1040.png",
+                                 view: OnboardingView(coordinator: app, close: {}, beginListening: {}, beginTyping: {}),
+                                 size: NSSize(width: 1040, height: 680))
 
             // Kimi K2.6 migration notice + connection error state (synthetic)
             if tag == "zh" {

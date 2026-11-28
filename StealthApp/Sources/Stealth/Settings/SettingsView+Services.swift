@@ -276,7 +276,8 @@ extension SettingsView {
     }
     var analysisService: some View {
         VStack(alignment: .leading, spacing: 18) {
-            OnboardingAnswerConfiguration(coordinator: coordinator, settingsStyle: true)
+            OnboardingAnswerConfiguration(coordinator: coordinator, settingsStyle: true,
+                                          status: readiness[.answers].badge(coordinator.settings.language))
             if (try? coordinator.settings.analysisCredentialReference()) != nil {
                 CredentialEditor(coordinator: coordinator, analysis: coordinator.settings.reasoningService != .sharedOpenAI, analysisLayout: true)
                     .id(try? coordinator.settings.analysisCredentialReference().account)

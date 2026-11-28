@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A compact, shared metrics row. The same selection and price snapshots power
+/// A compact, shared metrics block. The same selection and price snapshots power
 /// onboarding and Settings; the popover retains source, date and billing scope.
 struct AnalysisMetrics: View {
     let settings: AppSettings
@@ -19,38 +19,29 @@ struct AnalysisMetrics: View {
         if let sample { return String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), sample.tokensPerSecond) }
         return nil
     }
+    private var showOpenSourceThinkingCaveat: Bool {
+        settings.reasoningService.usesOpenSourceThinkingCaveat && settings.analysisThinking != .disabled
+    }
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                metricsGrid.fixedSize(horizontal: true, vertical: false)
+                metricsRow
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .top, spacing: 18) {
                         VStack(alignment: .leading, spacing: 7) { metricTitle(b("Reference TTFT", "参考首 Token 延迟")); latencyValue }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         VStack(alignment: .leading, spacing: 7) { metricTitle(b("Generation speed", "参考生成速度")); generationValue }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     VStack(alignment: .leading, spacing: 7) { priceTitle; priceValues }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let reference {
-                    if reference.kind == .community {
-                        Text(b("Reference data from the community", "参考数据来自社区"))
-                    } else if let url = URL(string: reference.sourceURL) {
-                        Link(reference.source, destination: url)
-                        Text("· " + reference.date)
-                    }
-                } else if let sample {
-                    if sample.productReference {
-                        Text(b("Reference data from the community", "参考数据来自社区"))
-                    } else if let url = URL(string: sample.url) {
-                        Link(sample.source, destination: url)
-                        Text("· " + sample.capturedAt)
-                    }
-                } else { Text(b("No data for this configuration", "暂无同配置数据")) }
-                Spacer(minLength: 0)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                sourceAttribution
+                Spacer(minLength: 8)
                 Button(b("Sources & pricing details", "数据与计费说明")) { showDetails = true }
-                    .buttonStyle(.plain).foregroundStyle(LC.accent)
+                    .buttonStyle(.plain).foregroundStyle(LC.accent).fixedSize()
                     .popover(isPresented: $showDetails, arrowEdge: .bottom) { details.padding(18).frame(width: 390) }
                     .accessibilityIdentifier("analysis-reference-details")
             }.font(.system(size: 10)).foregroundStyle(.secondary)
@@ -58,7 +49,11 @@ struct AnalysisMetrics: View {
                 Text(peakNote)
                     .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text(b("With thinking on in open-source models, the visible answer may arrive much later than the first token. Network, region, load and request content affect actual speed.", "开源模型开启思考后，回答文字可能明显晚于首 Token；实际速度受网络、地区、负载及请求内容影响。"))
+            Text(showOpenSourceThinkingCaveat
+                 ? b("With thinking on in open-source models, the visible answer may arrive much later than the first token. Public snapshot only; actual speed depends on network, region, load and request content.",
+                     "开源模型开启思考后，回答文字可能明显晚于首 Token；以上为公开快照参考（非本机实测），实际速度受网络、地区、负载及请求内容影响。")
+                 : b("Public snapshot for reference only, not a local measurement. Actual speed depends on network, region, load and request length.",
+                     "以上为公开快照参考，非本机实测；实际速度受网络、地区、负载及请求长度影响。"))
                 .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if settings.analysisModel == "kimi-k2.6", settings.analysisThinking == .enabled, let seconds = sample?.firstAnswerSeconds {
                 Text(b("Historical AA workload: first visible answer ≈ \(String(format: "%.2f", seconds)) s with thinking on; a benchmark reference, not a guaranteed wait.",
@@ -67,18 +62,44 @@ struct AnalysisMetrics: View {
             }
         }.accessibilityIdentifier("analysis-performance")
     }
-    private var metricsGrid: some View {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
-            GridRow(alignment: .top) {
+    /// Equal-width 3-column layout that balances both min (860 pt) and wide (1080 pt) Settings windows.
+    private var metricsRow: some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 7) {
                 metricTitle(b("Reference TTFT", "参考首 Token 延迟"))
+                latencyValue.fixedSize()
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 7) {
                 metricTitle(b("Generation speed", "参考生成速度"))
+                generationValue.fixedSize()
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 7) {
                 priceTitle
-            }
-            GridRow(alignment: .lastTextBaseline) {
-                latencyValue.frame(width: 124, alignment: .leading)
-                generationValue.frame(width: 152, alignment: .leading)
                 priceValues
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    @ViewBuilder private var sourceAttribution: some View {
+        if let reference {
+            if reference.kind == .community {
+                Text(b("Community reference · ", "社区参考 · ") + reference.date)
+            } else if let url = URL(string: reference.sourceURL) {
+                HStack(spacing: 4) {
+                    Link(reference.source, destination: url)
+                    Text("· " + reference.date + b(" · Public snapshot", " · 公开快照"))
+                }
             }
+        } else if let sample {
+            if sample.productReference {
+                Text(b("Community reference · ", "社区参考 · ") + sample.capturedAt)
+            } else if let url = URL(string: sample.url) {
+                HStack(spacing: 4) {
+                    Link(sample.source, destination: url)
+                    Text("· " + sample.capturedAt + b(" · Public snapshot", " · 公开快照"))
+                }
+            }
+        } else {
+            Text(b("No data for this configuration", "暂无同配置数据"))
         }
     }
     private var priceTitle: some View {
@@ -111,8 +132,8 @@ struct AnalysisMetrics: View {
         if let price {
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 HStack(alignment: .lastTextBaseline, spacing: 10) {
-                priceValue(b("Input", "输入"), amount: price.input, currency: price.currency)
-                priceValue(b("Output", "输出"), amount: price.output, currency: price.currency)
+                    priceValue(b("Input", "输入"), amount: price.input, currency: price.currency)
+                    priceValue(b("Output", "输出"), amount: price.output, currency: price.currency)
                 }
                 AnalysisMetricIcon(tier: .price(price.output, currency: price.currency), language: settings.language,
                                    explanation: price.currency == .cny ?
@@ -125,7 +146,7 @@ struct AnalysisMetrics: View {
     }
     private func metricTitle(_ title: String) -> some View {
         Text(title + (reference?.kind == .estimate ? b(" · estimate", " · 估算") : ""))
-            .font(.system(size: 10)).foregroundStyle(.secondary)
+            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
     }
     @ViewBuilder private func metricValue(_ value: String?, suffix: String) -> some View {
         if let value, reference?.kind == .estimate {

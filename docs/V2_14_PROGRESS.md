@@ -118,3 +118,40 @@
 
 ### 当前状态
 - 按计划要求停在第 3 批完成节点，**未改动任何页面重构代码，未开始第 4 批**，等待用户审阅 `docs/V2_14_ANALYSIS_PAGE_REDESIGN.md` 并确认重构方案。
+
+---
+
+## 第 4 批：按确认方案实现「分析与回答」设置页与 Onboarding 对齐
+
+### 改动文件与要点
+- `StealthApp/Sources/Stealth/Core/AnalysisModelCatalog.swift` & `StealthApp/Sources/Stealth/Core/AnalysisPresets.swift`
+  - 为 `AnalysisModel` 增加 `migrationTargetModelID`（`kimi-k2.6 -> kimi-k3.1-pro`）；为 `ReasoningService` 增加 `usesOpenSourceThinkingCaveat` 与 `regionOptions`（覆盖 Qwen 北京/新加坡、GLM 国内/Z.ai、Kimi `.cn`/`.ai`）。
+  - `AppSettings` 新增 `selectedAnalysisRegion`、`selectAnalysisRegion(_:)`（保持模型与思考档位不变，自动按端点隔离 Keychain 凭据与报价/性能路由）及 `migrateDeprecatedAnalysisModel()`（一键迁移至 `kimi-k3.1-pro` 并保留端点和凭据）。
+- `StealthApp/Sources/Stealth/Onboarding/OnboardingAnswerConfiguration.swift`
+  - 新增带品牌图标的分组服务商选择器 `AnalysisProviderMenu`（主流直连：OpenAI / Anthropic (Claude)；中文与多语服务：DeepSeek / Qwen / GLM · Zhipu / Kimi · Moonshot；自定义：自定义兼容接口）。
+  - 服务商下方固定展示服务商定位说明（Anthropic 显式告知发送的转写与检索片段由 Anthropic 处理）；OpenAI 的「与语音识别共用 OpenAI 密钥」开关独立成行，消除 860 pt 最小宽度下的挤压。
+  - 去除重复的蓝色「当前配置」行；推荐态展示静态 `LCPill`（命中停服提示的 K2.6 自动抑制绿色推荐徽章避免矛盾），偏离推荐态展示次级按钮「恢复推荐配置 / Restore recommended」。
+  - 模型二级菜单文案改为中性的「更多模型（手动选用）/ More models (manual)」；按需展示 OpenAI 处理速度或 Qwen/GLM/Kimi 区域端点切换；K2.6 停服提示采用 `lcCallout(.warning)` 并附「切换至 Kimi K3.1 Pro」快捷迁移按钮；`API Model ID` 收入折叠区 `DisclosureGroup`（自定义 ID 时自动展开）。
+  - 设置页内以 `lcWell` 凹槽承载 `AnalysisMetrics`；`OnboardingAnswerRecommendations` 改为直接遍历 `AnalysisConfigurations.featured`（动态 `title`），与设置页保持同一数据源。
+- `StealthApp/Sources/Stealth/Settings/AnalysisPerformanceCard.swift`
+  - 三列指标改为等宽自适应 `HStack`（兼顾 860 pt 最小宽与 1080 pt 宽屏均衡排版，窄宽自动折行）；来源行明确标注「公开快照 / Public snapshot」；底部说明按是否属于开启思考的开源模型条件化展示，不再对 OpenAI / Anthropic 显示开源思考提示。
+- `StealthApp/Sources/Stealth/Settings/SettingsCredentials.swift` & `StealthApp/Sources/Stealth/Settings/SettingsView+Services.swift`
+  - 「回答模型」卡片头部接入 `readiness[.answers].badge`；「API Key 与连接测试」卡片头部增加动态状态徽章（测试中 / 连接失败 / 已验证 / 已保存 / 未配置）。
+  - 设置页连接失败改用 `lcCallout(.warning)` 独立横幅展示错误标题与详情（覆盖 401/403/404/429/529/网络/超时），未配置时增加明确引导文案，底部重复说明合并为单段。
+- `docs/assets/v2_14_analysis_after/*.png`（新增 11 张改版后合成截图）
+  - 覆盖中英文 × `860×920` / `1080×920` × OpenAI / Anthropic (Claude) 未配置态 / Qwen 区域端点 / Kimi K2.6 停服与连接失败态 + Onboarding（`1040×680`），已逐张视觉核对零溢出、无截断。
+
+### 新增与更新测试
+- `StealthApp/Tests/AnalysisSelectionTests.swift`
+  - 新增 `testRegionEndpointSwitchingAndOneClickKimiMigration`：验证 Qwen / GLM / Kimi 国内与国际端点切换保持模型与档位不变、隔离 Keychain 凭据、自动切换定价/性能路由、保留未知自定义代理端点，以及 K2.6 一键迁移至 `kimi-k3.1-pro`（Low）且不改变端点与凭据。
+  - 扩展 `testRenderAnalysisSettingsPageAudit`（`LIVECOPILOT_UI_ACCEPTANCE` 门控）：断言所有渲染视图 `bounds.size == size` 零溢出，新增 Qwen 区域端点与 Onboarding 推荐卡合成截图。
+
+### 验证命令输出摘要
+- `LIVECOPILOT_UI_ACCEPTANCE=.../docs/assets/v2_14_analysis_after xcodebuild ... -only-testing:LiveCopilotTests/AnalysisSelectionTests/testRenderAnalysisSettingsPageAudit -only-testing:LiveCopilotTests/AnalysisSelectionTests/testRegionEndpointSwitchingAndOneClickKimiMigration test`：2/2 passed，产出 11 张合成对比截图且零溢出。
+- `bash StealthApp/scripts/test-core.sh`：通过（100 deterministic checks passed，0 失败）
+- `bash StealthApp/scripts/test-laya-trigger.sh`：通过（32 checks passed，0 失败）
+- `env -u OPENAI_API_KEY xcodebuild -project StealthApp/LiveCopilot.xcodeproj -scheme LiveCopilot -derivedDataPath /tmp/lc-214.noindex test`：通过（Executed 385 tests, with 27 tests skipped and 0 failures，`TEST SUCCEEDED`）
+
+### 前后对比截图目录
+- 改版前（第 3 批）：`docs/assets/v2_14_analysis_audit/`（7 张）
+- 改版后（第 4 批）：`docs/assets/v2_14_analysis_after/`（11 张，含 Qwen 区域端点与 Onboarding 推荐卡）

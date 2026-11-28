@@ -6,164 +6,307 @@ struct OnboardingAnswerConfiguration: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var settings: AppSettings { coordinator.settings }
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
-    private var provider: Binding<ReasoningService> {
-        Binding(get: { settings.reasoningService == .sharedOpenAI ? .separateOpenAI : settings.reasoningService }, set: {
-            coordinator.settings.selectRecommendedAnalysisService($0)
-        })
+    private var activeProvider: ReasoningService {
+        settings.reasoningService == .sharedOpenAI ? .separateOpenAI : settings.reasoningService
+    }
+    private var currentModel: AnalysisModel? {
+        AnalysisModelCatalog.model(settings.analysisModel, service: settings.reasoningService)
+    }
+    private var hasDeprecation: Bool {
+        currentModel?.deprecationNotice(settings.language) != nil
     }
     /// Settings shows this as a regular settings card; onboarding keeps its numbered step.
     var settingsStyle = false
+    /// Optional readiness badge shown in the Settings card header.
+    var status: (text: String, tone: LC.Tone)? = nil
+
     var body: some View {
         if settingsStyle {
-            LCSettingsCard(b("Answer model", "回答模型"), subtitle: b("The provider and model that write answers.", "生成回答所用的服务商和模型。"),
-                           systemImage: "sparkles", tone: .pink) { configuration }
-                .accessibilityIdentifier("onboarding-answer-configuration")
+            LCSettingsCard(b("Answer model", "回答模型"),
+                           subtitle: b("The provider and model that write answers.", "生成回答所用的服务商和模型。"),
+                           systemImage: "sparkles", tone: .pink, status: status) {
+                configuration
+            }
+            .accessibilityIdentifier("onboarding-answer-configuration")
         } else {
-            OnboardingServiceSection(number: 1, title: b("Choose & configure your answer model", "选择与配置回答模型"), showsBorder: false) { configuration }
-                .accessibilityIdentifier("onboarding-answer-configuration")
+            OnboardingServiceSection(number: 1, title: b("Choose & configure your answer model", "选择与配置回答模型"), showsBorder: false) {
+                configuration
+            }
+            .accessibilityIdentifier("onboarding-answer-configuration")
         }
     }
+
     @ViewBuilder private var configuration: some View {
-            HStack(spacing: 10) {
-                Picker(b("Provider", "AI 服务商"), selection: provider) {
-                    Text("OpenAI").tag(ReasoningService.separateOpenAI)
-                    Text("Anthropic (Claude)").tag(ReasoningService.anthropic)
-                    Text("DeepSeek").tag(ReasoningService.deepSeek)
-                    Text("Qwen").tag(ReasoningService.qwen)
-                    Text("GLM").tag(ReasoningService.glm)
-                    Text("Kimi").tag(ReasoningService.kimi)
-                    Text(b("Custom compatible API", "自定义兼容接口")).tag(ReasoningService.compatible)
-                }.frame(width: settings.language.usesChinese ? 245 : 260)
-                    .accessibilityIdentifier("onboarding-analysis-provider")
-                if settings.reasoningService != .compatible {
-                Button {
-                    if !settings.usesRecommendedAnalysis { coordinator.settings.applyAnalysisRecommendation() }
-                } label: {
-                    HStack(spacing: 4) {
-                        if settings.usesRecommendedAnalysis { Image(systemName: "checkmark.circle.fill") }
-                        Text(settings.usesRecommendedAnalysis ? b("Applied", "已应用推荐配置") : b("Apply recommendation", "应用推荐配置"))
-                    }
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(settings.usesRecommendedAnalysis ? LC.success : LC.accent)
-                    .padding(.horizontal, 7).padding(.vertical, 4)
-                    .background((settings.usesRecommendedAnalysis ? LC.success : LC.accent).opacity(0.08), in: Capsule())
-                    .contentShape(Capsule())
-                }
-                    .buttonStyle(.plain).fixedSize()
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: settings.usesRecommendedAnalysis)
-                    .disabled(AnalysisModelCatalog.recommended(for: settings.reasoningService) == nil)
-                    .accessibilityIdentifier("apply-analysis-recommendation")
-                }
-                // Beside the provider, not on a row of its own.
-                if settings.isOpenAIAnalysis {
-                    Toggle(b("Use speech OpenAI key", "与语音识别共用 OpenAI 密钥"), isOn: Binding(
-                        get: { coordinator.hasAPIKey && settings.reasoningService == .sharedOpenAI },
-                        set: { coordinator.settings.selectAnalysisService($0 && coordinator.hasAPIKey ? .sharedOpenAI : .separateOpenAI) }))
-                        .disabled(!coordinator.hasAPIKey)
-                        .toggleStyle(.checkbox).font(.system(size: 11))
-                        .fixedSize().accessibilityIdentifier("analysis-share-openai-key")
-                }
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: settingsStyle ? 12 : 10) {
+            providerRow
+            Text(AnalysisModelCatalog.description(for: settings.reasoningService, language: settings.language))
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("analysis-provider-description")
+            if settings.isOpenAIAnalysis {
+                Toggle(b("Use speech OpenAI key", "与语音识别共用 OpenAI 密钥"), isOn: Binding(
+                    get: { coordinator.hasAPIKey && settings.reasoningService == .sharedOpenAI },
+                    set: { coordinator.settings.selectAnalysisService($0 && coordinator.hasAPIKey ? .sharedOpenAI : .separateOpenAI) }))
+                    .disabled(!coordinator.hasAPIKey)
+                    .toggleStyle(.checkbox).font(.system(size: 12))
+                    .accessibilityIdentifier("analysis-share-openai-key")
             }
             if settings.reasoningService == .compatible {
+                Divider()
                 OnboardingCompatibleConnection(coordinator: coordinator)
             } else {
-                currentConfiguration
-                AnalysisModelFields(settings: $coordinator.settings)
                 Divider()
-                AnalysisMetrics(settings: settings)
+                AnalysisModelFields(settings: $coordinator.settings, settingsStyle: settingsStyle)
+                if settingsStyle {
+                    AnalysisMetrics(settings: settings)
+                        .padding(12)
+                        .lcWell(radius: LC.Radius.control + 2)
+                } else {
+                    Divider()
+                    AnalysisMetrics(settings: settings)
+                }
             }
+        }
     }
-    private var currentConfiguration: some View {
-        let name = OnboardingAnalysisChoice.displayName(settings) ??
-            (settings.analysisModel.isEmpty ? b("No model selected", "未选择模型") : settings.analysisModel)
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Label(b("Current configuration · ", "当前配置 · ") + name + " / " + settings.analysisThinking.menuName +
-                  " · " + settings.analysisProcessing.name, systemImage: "slider.horizontal.3")
-                .foregroundStyle(LC.accent)
-                .accessibilityIdentifier("analysis-current-configuration")
-            if settings.usesRecommendedAnalysis {
-                Text(AnalysisModelCatalog.tags(for: settings.reasoningService, language: settings.language))
-                    .foregroundStyle(.secondary).accessibilityIdentifier("analysis-recommendation-tags")
+
+    private var providerRow: some View {
+        HStack(spacing: 10) {
+            Text(b("Provider", "AI 服务商"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            AnalysisProviderMenu(
+                selected: activeProvider,
+                language: settings.language,
+                select: { coordinator.settings.selectRecommendedAnalysisService($0) }
+            )
+            .accessibilityIdentifier("onboarding-analysis-provider")
+            Spacer(minLength: 8)
+            if settings.reasoningService != .compatible {
+                recommendationControl
             }
-            Spacer(minLength: 0)
-        }.font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+    }
+
+    @ViewBuilder private var recommendationControl: some View {
+        if settings.usesRecommendedAnalysis && !hasDeprecation {
+            LCPill(text: b("Recommended", "推荐配置"), tone: .success, systemImage: "checkmark.circle.fill")
+                .fixedSize()
+                .accessibilityIdentifier("analysis-recommendation-badge")
+        } else if !settings.usesRecommendedAnalysis, AnalysisModelCatalog.recommended(for: settings.reasoningService) != nil {
+            Button {
+                coordinator.settings.applyAnalysisRecommendation()
+            } label: {
+                Text(b("Restore recommended", "恢复推荐配置"))
+            }
+            .buttonStyle(LCButtonStyle(kind: .secondary, compact: true))
+            .fixedSize()
+            .accessibilityIdentifier("apply-analysis-recommendation")
+        }
+    }
+}
+
+/// Grouped provider picker with brand logos so 7 providers scan cleanly without crowding 860 pt widths.
+private struct AnalysisProviderMenu: View {
+    let selected: ReasoningService
+    let language: AppLanguage
+    let select: (ReasoningService) -> Void
+
+    private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, language) }
+    private func title(for service: ReasoningService) -> String {
+        switch service {
+        case .sharedOpenAI, .separateOpenAI: return "OpenAI"
+        case .anthropic: return "Anthropic (Claude)"
+        case .deepSeek: return "DeepSeek"
+        case .qwen: return "Qwen"
+        case .glm: return "GLM · Zhipu"
+        case .kimi: return "Kimi · Moonshot"
+        case .compatible: return b("Custom compatible API", "自定义兼容接口")
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Section(b("Direct APIs", "主流直连")) {
+                item(.separateOpenAI)
+                item(.anthropic)
+            }
+            Section(b("Regional & Multilingual", "中文与多语服务")) {
+                item(.deepSeek)
+                item(.qwen)
+                item(.glm)
+                item(.kimi)
+            }
+            Section(b("Custom", "自定义")) {
+                item(.compatible)
+            }
+        } label: {
+            HStack(spacing: 7) {
+                AnalysisProviderLogo(service: selected, size: 15)
+                Text(title(for: selected)).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            }
+        }
+        .fixedSize()
+    }
+
+    private func item(_ service: ReasoningService) -> some View {
+        Button { select(service) } label: {
+            if selected == service { Label(title(for: service), systemImage: "checkmark") }
+            else { Text(title(for: service)) }
+        }
     }
 }
 
 struct AnalysisModelFields: View {
     @Binding var settings: AppSettings
+    var settingsStyle = true
+    @State private var showCustomModelID = false
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     private var knownModels: [AnalysisModel] { AnalysisModelCatalog.models(for: settings.reasoningService) }
+    private var currentCatalogModel: AnalysisModel? {
+        AnalysisModelCatalog.model(settings.analysisModel, service: settings.reasoningService)
+    }
+    private var isCustomModel: Bool {
+        !settings.analysisModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && currentCatalogModel == nil
+    }
     private var model: Binding<String> {
         Binding(get: { settings.analysisModel }, set: { settings.selectAnalysisModel($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            // Row 1: Model + Reasoning (max 2 controls per row so 860 pt never crowds).
+            HStack(alignment: .center, spacing: 16) {
                 if !knownModels.isEmpty {
                     HStack(spacing: 6) {
-                        Text(b("Model", "模型"))
+                        Text(b("Model", "模型")).foregroundStyle(.secondary).fixedSize()
                         Menu {
-                            ForEach(knownModels.filter { AnalysisConfigurations.modelIsRecommended($0.id) }) { modelOption($0) }
+                            let recommendedModels = knownModels.filter { AnalysisConfigurations.modelIsRecommended($0.id) }
+                            ForEach(recommendedModels) { modelOption($0) }
                             let others = knownModels.filter { !AnalysisConfigurations.modelIsRecommended($0.id) }
                             if !others.isEmpty {
-                                Menu(b("Other (not recommended)", "其他（不推荐）")) { ForEach(others) { modelOption($0) } }
+                                Menu(b("More models (manual)", "更多模型（手动选用）")) { ForEach(others) { modelOption($0) } }
                             }
                         } label: { Text(OnboardingAnalysisChoice.displayName(settings) ?? b("Custom", "自定义")) }
                             .fixedSize().accessibilityLabel(b("Model", "模型")).accessibilityIdentifier("analysis-model-picker")
                     }
                 }
                 HStack(spacing: 6) {
-                    Text(b("Reasoning", "推理深度"))
+                    Text(b("Reasoning", "推理深度")).foregroundStyle(.secondary).fixedSize()
                     Menu {
                         let modes = settings.reasoningService.availableThinkingModes(for: settings.analysisModel)
-                        ForEach(modes.filter { recommended($0) }) { option($0) }
+                        let primary = modes.filter { recommended($0) }
+                        ForEach(primary) { option($0) }
                         let others = modes.filter { !recommended($0) }
                         if !others.isEmpty {
-                            Menu(b("Other (not recommended)", "其他（不推荐）")) { ForEach(others) { option($0) } }
+                            if primary.isEmpty {
+                                ForEach(others) { option($0) }
+                            } else {
+                                Menu(b("More options", "更多档位")) { ForEach(others) { option($0) } }
+                            }
                         }
                     } label: { Text(settings.analysisThinking == .modelDefault ? b("Default", "模型默认") : settings.analysisThinking.menuName) }
                         .fixedSize().disabled(settings.analysisThinking == .modelDefault)
                         .accessibilityLabel(b("Reasoning", "推理深度")).accessibilityIdentifier("onboarding-analysis-effort")
                 }
-                if settings.isOpenAIAnalysis {
-                    HStack(spacing: 6) {
-                        Text(b("Speed", "速度"))
-                        Menu {
-                            let modes = AnalysisConfigurations.processingModes(model: settings.analysisModel)
-                            ForEach(modes.filter { recommended(settings.analysisThinking, processing: $0) }) { processingOption($0) }
-                            let others = modes.filter { !recommended(settings.analysisThinking, processing: $0) }
-                            if !others.isEmpty {
-                                Menu(b("Other (not recommended)", "其他（不推荐）")) { ForEach(others) { processingOption($0) } }
-                            }
-                        } label: { Text(settings.analysisProcessing.name) }
-                            .fixedSize().disabled(!settings.supportsOpenAIFast)
-                            .accessibilityLabel(b("Processing mode", "处理模式"))
-                            .accessibilityIdentifier("onboarding-openai-processing")
-                    }
-                }
-            }.font(.system(size: 12))
-            HStack(spacing: 10) {
-                Text("API Model ID").font(.system(size: 11)).foregroundStyle(.secondary)
-                TextField("API Model ID", text: model).textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced)).frame(width: 205)
-                    .accessibilityIdentifier("onboarding-analysis-model")
-                Text(b("Enter a custom ID to route requests to that model.", "可自定义输入，路由至指定模型"))
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-            }
-            if settings.analysisThinking == .modelDefault {
-                Text(b("Unknown model: optional reasoning parameters are omitted.", "未收录的模型使用模型默认，不发送额外推理参数。"))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if let notice = AnalysisModelCatalog.model(settings.analysisModel, service: settings.reasoningService)?.deprecationNotice(settings.language) {
-                Label(notice, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(LC.warning).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("analysis-model-deprecation-notice")
+            }.font(.system(size: 12))
+
+            // Row 2 (contextual): Processing speed for OpenAI, or Region endpoint for Qwen / GLM / Kimi.
+            if settings.isOpenAIAnalysis {
+                HStack(spacing: 6) {
+                    Text(b("Processing speed", "处理速度")).foregroundStyle(.secondary).fixedSize()
+                    Menu {
+                        let modes = AnalysisConfigurations.processingModes(model: settings.analysisModel)
+                        let primary = modes.filter { recommended(settings.analysisThinking, processing: $0) }
+                        ForEach(primary) { processingOption($0) }
+                        let others = modes.filter { !recommended(settings.analysisThinking, processing: $0) }
+                        if !others.isEmpty {
+                            if primary.isEmpty {
+                                ForEach(others) { processingOption($0) }
+                            } else {
+                                Menu(b("More options", "更多档位")) { ForEach(others) { processingOption($0) } }
+                            }
+                        }
+                    } label: { Text(settings.analysisProcessing.name) }
+                        .fixedSize().disabled(!settings.supportsOpenAIFast)
+                        .accessibilityLabel(b("Processing mode", "处理模式"))
+                        .accessibilityIdentifier("onboarding-openai-processing")
+                    Spacer(minLength: 0)
+                }.font(.system(size: 12))
+            } else if !settings.reasoningService.regionOptions.isEmpty {
+                HStack(spacing: 6) {
+                    Text(b("Region", "服务区域")).foregroundStyle(.secondary).fixedSize()
+                    Menu {
+                        ForEach(settings.reasoningService.regionOptions) { region in
+                            Button { settings.selectAnalysisRegion(region) } label: {
+                                if settings.selectedAnalysisRegion == region {
+                                    Label(region.title(settings.language), systemImage: "checkmark")
+                                } else {
+                                    Text(region.title(settings.language))
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(settings.selectedAnalysisRegion?.title(settings.language) ?? b("Custom endpoint", "自定义端点"))
+                    }
+                    .fixedSize()
+                    .accessibilityLabel(b("Service region", "服务区域"))
+                    .accessibilityIdentifier("analysis-region-picker")
+                    Text(b("Keys are stored separately per region.", "各区域端点密钥独立隔离"))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                }.font(.system(size: 12))
             }
 
+            if let notice = currentCatalogModel?.deprecationNotice(settings.language) {
+                HStack(alignment: .center, spacing: 10) {
+                    Label(notice, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(LC.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if let targetID = currentCatalogModel?.migrationTargetModelID,
+                       let targetModel = AnalysisModelCatalog.model(targetID, service: settings.reasoningService) {
+                        Button(b("Switch to \(targetModel.name)", "切换至 \(targetModel.name)")) {
+                            settings.migrateDeprecatedAnalysisModel()
+                        }
+                        .buttonStyle(LCButtonStyle(kind: .secondary, compact: true))
+                        .fixedSize()
+                        .accessibilityIdentifier("migrate-deprecated-analysis-model")
+                    }
+                }
+                .lcCallout(.warning, padding: 10)
+                .accessibilityIdentifier("analysis-model-deprecation-notice")
+            }
+
+            DisclosureGroup(isExpanded: $showCustomModelID) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text("API Model ID").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                        TextField("API Model ID", text: model).textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced)).frame(width: 210)
+                            .accessibilityIdentifier("onboarding-analysis-model")
+                        Text(b("Route requests to an exact custom ID.", "可自定义输入，路由至指定模型"))
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    if settings.analysisThinking == .modelDefault {
+                        Text(b("Unknown model: optional reasoning parameters are omitted.", "未收录的模型使用模型默认，不发送额外推理参数。"))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }.padding(.top, 6)
+            } label: {
+                Text(b("Advanced: Custom API Model ID", "高级：自定义 API Model ID"))
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("analysis-custom-model-disclosure")
+        }
+        .onAppear {
+            if isCustomModel { showCustomModelID = true }
+        }
+        .onChange(of: settings.analysisModel) { _, _ in
+            if isCustomModel { showCustomModelID = true }
         }
     }
     private func recommended(_ thinking: AnalysisThinking, processing: AnalysisProcessing? = nil) -> Bool {
@@ -200,10 +343,9 @@ struct OnboardingAnswerRecommendations: View {
             Divider()
             Text(b("Recommended starting points", "推荐你优先这样开始"))
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            recommendation(.separateOpenAI, "GPT-6 Sol · Low · Fast", b("Strong reasoning with responsive answers for technical interviews.", "推理能力强，兼顾响应速度，适合专业技术面试。"))
-            recommendation(.separateOpenAI, "GPT-6 Luna · Low · Fast", b("Fast, low-cost generation for frequent real-time Q&A.", "高速生成、成本极低，适合高频实时问答。"))
-            recommendation(.deepSeek, "DeepSeek Flash · Low · Standard", b("Strong Chinese understanding with balanced speed and cost.", "中文理解出色，速度与性价比兼顾。"))
-            recommendation(.glm, "GLM-5.3 FlashX · Low · Standard", b("Very fast generation for quickly composing longer answers.", "生成速度极快，适合需要快速组织长回答的场景。"))
+            ForEach(Array(AnalysisConfigurations.featured.enumerated()), id: \.offset) { _, item in
+                recommendation(item.service, item.title, b(item.english, item.chinese))
+            }
         }.accessibilityElement(children: .combine).accessibilityIdentifier("onboarding-answer-recommendations")
     }
     private func recommendation(_ service: ReasoningService, _ title: String, _ detail: String) -> some View {

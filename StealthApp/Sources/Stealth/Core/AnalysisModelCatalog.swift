@@ -24,6 +24,7 @@ struct AnalysisModel: Identifiable, Equatable {
     let thinkingAliases: [AnalysisThinking: AnalysisThinking]
     var deprecationNoticeEN: String? = nil
     var deprecationNoticeZH: String? = nil
+    var migrationTargetModelID: String? = nil
 
     var canDisableThinking: Bool { modes.contains(.disabled) }
     var supportsFastProcessing: Bool { processingModes.contains(.fast) }
@@ -82,7 +83,8 @@ enum AnalysisModelCatalog {
               processingModes: [.standard], wireStyle: .kimiToggleOnly,
               thinkingAliases: [.low: .enabled, .medium: .enabled, .high: .enabled, .xhigh: .enabled, .max: .enabled],
               deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro.",
-              deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro。"),
+              deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro。",
+              migrationTargetModelID: "kimi-k3.1-pro"),
         .init(id: "kimi-k3", name: "Kimi K3", service: .kimi,
               modes: [.low, .high, .max], recommendedThinking: .low,
               processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),

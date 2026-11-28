@@ -38,8 +38,38 @@ struct AnalysisConnection: Codable, Equatable {
     }
 }
 
+struct AnalysisRegionOption: Identifiable, Equatable {
+    let id: String
+    let baseURL: String
+    let titleEN: String
+    let titleZH: String
+    func title(_ language: AppLanguage) -> String { ServiceGuide.text(titleEN, titleZH, language) }
+}
+
 extension ReasoningService {
     var isPreset: Bool { self == .qwen || self == .glm || self == .kimi }
+    var usesOpenSourceThinkingCaveat: Bool { self == .deepSeek || self == .qwen || self == .glm || self == .kimi }
+    var regionOptions: [AnalysisRegionOption] {
+        switch self {
+        case .qwen:
+            return [
+                .init(id: "cn", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", titleEN: "China (Beijing)", titleZH: "中国大陆（北京）"),
+                .init(id: "intl", baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", titleEN: "International (Singapore)", titleZH: "国际（新加坡）")
+            ]
+        case .glm:
+            return [
+                .init(id: "cn", baseURL: "https://open.bigmodel.cn/api/paas/v4", titleEN: "China (BigModel)", titleZH: "中国大陆（智谱 BigModel）"),
+                .init(id: "intl", baseURL: "https://api.z.ai/api/paas/v4", titleEN: "International (Z.ai)", titleZH: "国际（Z.ai）")
+            ]
+        case .kimi:
+            return [
+                .init(id: "cn", baseURL: "https://api.moonshot.cn/v1", titleEN: "China (.cn)", titleZH: "中国大陆（.cn）"),
+                .init(id: "intl", baseURL: "https://api.moonshot.ai/v1", titleEN: "International (.ai)", titleZH: "国际（.ai）")
+            ]
+        default:
+            return []
+        }
+    }
     func availableThinkingModes(for model: String) -> [AnalysisThinking] {
         AnalysisModelCatalog.model(model, service: self)?.modes ?? [.modelDefault]
     }
@@ -89,6 +119,24 @@ extension AppSettings {
     }
     private mutating func resetAnalysisEffort() {
         analysisThinking = reasoningService.defaultThinking(for: analysisModel)
+    }
+    var selectedAnalysisRegion: AnalysisRegionOption? {
+        guard let endpoint = try? presetConnection?.endpoint() else { return nil }
+        return reasoningService.regionOptions.first { option in
+            (try? ServiceEndpoint.make(baseURL: option.baseURL, path: "chat/completions")) == endpoint
+        }
+    }
+    /// Switches only the endpoint region while preserving the chosen model and thinking mode.
+    /// Keychain credentials remain isolated per endpoint automatically.
+    mutating func selectAnalysisRegion(_ option: AnalysisRegionOption) {
+        guard reasoningService.regionOptions.contains(option) else { return }
+        presetConnection?.baseURL = option.baseURL
+    }
+    /// One-click migration from a deprecated model (e.g. Kimi K2.6 -> Kimi K3.1 Pro).
+    /// Keeps the user's endpoint and Keychain credential untouched.
+    mutating func migrateDeprecatedAnalysisModel() {
+        guard let target = AnalysisModelCatalog.model(analysisModel, service: reasoningService)?.migrationTargetModelID else { return }
+        selectAnalysisModel(target)
     }
     var presetConnection: AnalysisConnection? {
         get {
