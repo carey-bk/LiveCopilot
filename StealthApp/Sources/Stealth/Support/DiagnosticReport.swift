@@ -7,7 +7,7 @@ enum DiagnosticReport {
     // registers, process arguments, application-specific information or arbitrary symbol strings.
     static func crashSummary(_ object: [String: Any]) -> String? {
         guard let process = object["procName"] as? String,
-              ["LiveCopilot", "LiveCopilot Dev", "livecopilot-inference"].contains(process) else { return nil }
+              ["LiveCopilot", "LiveCopilot Dev", "livecopilot-inference", "livecopilot-laya"].contains(process) else { return nil }
         var result = ["Process: \(process)"]
         if let bundle = object["bundleInfo"] as? [String: Any] {
             for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
@@ -109,22 +109,39 @@ enum DiagnosticReport {
         Default input is Bluetooth: \(AudioDevices.defaultInputIsBluetooth())
         """
     }
+    static func sanitizedModelName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 100,
+              trimmed.range(of: #"^[A-Za-z0-9._:/@-]+$"#, options: .regularExpression) != nil else {
+            return "<redacted>"
+        }
+        let lower = trimmed.lowercased()
+        let secretPrefixes = ["sk-", "pk-", "bearer", "aiza", "ghp_", "gho_", "xox", "akia"]
+        if secretPrefixes.contains(where: { lower.hasPrefix($0) }) { return "<redacted>" }
+        return trimmed
+    }
     /// Which services and options are chosen; whether keys exist, never the keys. Endpoint host only.
     static func serviceSettings(_ settings: AppSettings, hasLiveKey: Bool, hasAnalysisKey: Bool) -> String {
-        let endpoint = (try? settings.compatibleEndpoint())?.host ?? "none"
-        return """
-        ### Settings (no keys)
-        Scenario: \(settings.scenario.rawValue)
-        Answer service: \(settings.reasoningService.rawValue) · model \(settings.reasoningService == .compatible ? settings.compatibleModel : settings.reasoningService == .deepSeek ? settings.deepSeekModel : settings.reasoningModel)
-        Compatible endpoint host: \(endpoint)
-        Live key saved: \(hasLiveKey) · analysis key saved: \(hasAnalysisKey)
-        Embedding service: \(settings.embeddingService.rawValue)
-        Answer language: \(settings.answerLanguage.rawValue) · translations: \(settings.effectiveTranslationLanguages.map(\.rawValue).joined(separator: ","))
-        Include recent conversation: \(settings.includeConversation)
-        Continuous questions: \(settings.continuousQuestionPolicy.rawValue)
-        Overlay background: \(settings.background.rawValue) · hidden from capture: \(settings.excludeOverlayFromCapture)
-        Interface language: \(settings.language.rawValue)
-        """
+        let model = sanitizedModelName(settings.analysisModel)
+        var lines = [
+            "### Settings (no keys)",
+            "Scenario: \(settings.scenario.rawValue)",
+            "Answer service: \(settings.reasoningService.rawValue) · model \(model)"
+        ]
+        if settings.reasoningService == .compatible {
+            let endpoint = (try? settings.compatibleEndpoint())?.host ?? "none"
+            lines.append("Compatible endpoint host: \(endpoint)")
+        }
+        lines += [
+            "Live key saved: \(hasLiveKey) · analysis key saved: \(hasAnalysisKey)",
+            "Embedding service: \(settings.embeddingService.rawValue)",
+            "Answer language: \(settings.answerLanguage.rawValue) · translations: \(settings.effectiveTranslationLanguages.map(\.rawValue).joined(separator: ","))",
+            "Include recent conversation: \(settings.includeConversation)",
+            "Continuous questions: \(settings.continuousQuestionPolicy.rawValue)",
+            "Overlay background: \(settings.background.rawValue) · hidden from capture: \(settings.excludeOverlayFromCapture)",
+            "Interface language: \(settings.language.rawValue)"
+        ]
+        return lines.joined(separator: "\n")
     }
     static func issueURL(report: String) -> URL? {
         var url = URLComponents(string: "https://github.com/carey-bk/LiveCopilot/issues/new")!

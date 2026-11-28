@@ -219,7 +219,7 @@ final class AudioCaptureManager: NSObject, ObservableObject {
             recordDiagnostic(.systemFailed, code: (error as NSError).code, details: CaptureDiagnostics.errorDetails(error))
             lastError = humanReadable(error)
             log.error("Capture start failed: \(error.localizedDescription, privacy: .public)")
-            DebugLog.log("AUDIO capture FAILED: \(error.localizedDescription)")
+            DebugLog.log("AUDIO capture FAILED err=\((error as NSError).domain):\((error as NSError).code)")
         }
     }
 

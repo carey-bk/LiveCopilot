@@ -194,6 +194,27 @@ final class HybridLanguageTests: XCTestCase {
         await app.shutdown()
     }
 
+    /// The overlay keeps the archived round's answers after it ends, but a new listening session
+    /// must not send them to the model or into retrieval.
+    @MainActor func testNewSessionDoesNotSendArchivedAnswers() async throws {
+        let reasoner = ScriptedReasoner([Self.communityAnswer, "## 建议回答\n第二个回答。"])
+        let app = scriptedApp(reasoner)
+        app.settings.includeConversation = true
+        app.askText("谈谈你的社群运营经历"); await settled(app)
+        await app.start()
+        XCTAssertTrue(app.isRunning)
+        XCTAssertFalse(app.answers.isEmpty, "the archived answer stays visible")
+        app.askText("你怎么实现的 160+ 这个数字"); await settled(app)
+        XCTAssertEqual(reasoner.requests.count, 2)
+        let second = reasoner.requests[1]
+        XCTAssertTrue(second.recentAnswers.isEmpty)
+        XCTAssertFalse(second.input.contains("Recent suggested answers"))
+        XCTAssertFalse(second.input.contains("自建社群"))
+        XCTAssertFalse(second.query.lexical.contains("自建社群"), "retrieval does not carry the archived answer")
+        await app.stop()
+        await app.shutdown()
+    }
+
     @MainActor func testQuestionOnlyModeSendsNoPreviousAnswers() async throws {
         let reasoner = ScriptedReasoner([Self.communityAnswer, "## 建议回答\n第二个回答。"])
         let app = scriptedApp(reasoner)
@@ -499,6 +520,34 @@ final class HybridLanguageTests: XCTestCase {
         let sources = try await index.retrieve(query: .formulate(question: "Explain quantum entanglement", context: ""), vector: [1, 0], model: "model", limit: 6)
         XCTAssertTrue(sources.isEmpty)
     }
+    /// After switching to Arctic, documents indexed with an older model have no comparable vector,
+    /// but keep keyword retrieval (Settings promises this), with and without the dense cache.
+    func testOlderModelDocumentsKeepKeywordHitsUnderArcticQuery() async throws {
+        let arctic = LocalModelKind.embeddingIdentity
+        for cache in [0, 64 << 20] {
+            let index = try KnowledgeIndex(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), denseCacheBytes: cache)
+            let old = KnowledgeDocument(id: "old", name: "Old", importedAt: Date(), localPath: "", status: "Ready", chunkCount: 1, embeddingModel: "text-embedding-3-small")
+            try await index.replaceChunks([.init(id: "o", documentID: "old", documentName: "Old", ordinal: 0, page: nil, text: "Method B latency is 42 milliseconds.", vector: [0, 1, 0], embeddingModel: "text-embedding-3-small")], document: old)
+            let new = KnowledgeDocument(id: "new", name: "New", importedAt: Date(), localPath: "", status: "Ready", chunkCount: 1, embeddingModel: arctic)
+            try await index.replaceChunks([.init(id: "n", documentID: "new", documentName: "New", ordinal: 0, page: nil, text: "Bake sourdough bread in the oven.", vector: [1, 0], embeddingModel: arctic)], document: new)
+            let sources = try await index.retrieve(query: .formulate(question: "Method B latency 42", context: ""), vector: [1, 0], model: arctic, limit: 6)
+            XCTAssertTrue(sources.contains { $0.id == "o" }, "cache \(cache): older index lost its keyword hit")
+        }
+    }
+    /// A follow-up's recent transcript widens FTS recall but must not dilute coverage: the
+    /// matching chunk survives even when vectors are unavailable (keyword-only fallback).
+    func testFollowUpTranscriptDoesNotDiluteLexicalCoverage() async throws {
+        let index = try KnowledgeIndex(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let doc = KnowledgeDocument(id: "d", name: "Notes", importedAt: Date(), localPath: "", status: "Ready", chunkCount: 1, embeddingModel: "model")
+        try await index.replaceChunks([.init(id: "c", documentID: "d", documentName: "Notes", ordinal: 0, page: nil, text: "Method B latency is 42 milliseconds.", vector: [1, 0], embeddingModel: "model")], document: doc)
+        let noise = (1...60).map { "topic\($0)word" }.joined(separator: " ")
+        let query = RetrievalQuery.formulate(question: "What about latency?", context: "Them: " + noise, previousQuestion: "Method B design")
+        XCTAssertTrue(query.followUp)
+        XCTAssertTrue(query.lexical.contains("topic60word"), "recent transcript still widens FTS recall")
+        XCTAssertFalse(query.coverageText.contains("topic"), "coverage excludes the transcript")
+        let sources = try await index.retrieve(query: query, vector: nil, model: "model", limit: 6)
+        XCTAssertEqual(sources.map(\.id), ["c"])
+    }
     func testPCMEndpointUsesAudioClockAndToleratesShortPause() {
         func pcm(_ value: Int16, _ count: Int) -> Data { [Int16](repeating: value, count: count).withUnsafeBytes { Data($0) } }
         var detector = PCMEndpoint()
@@ -706,6 +755,31 @@ final class HybridLanguageTests: XCTestCase {
         try await render(feedback, size: NSSize(width: 728, height: 688), to: root.appendingPathComponent("feedback.png"))
         await app.shutdown()
     }
+    /// Overlay tips live in the full view; showing them in answers-only mode switches the
+    /// overlay back, so the tour is visible and can be finished or skipped.
+    @MainActor func testOverlayTipsLeaveAnswersOnlyMode() async throws {
+        let app = app(PolicyReasoner())
+        let suite = "LiveCopilot-Tips-AnswerOnly-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        app.onboarding.dismissTips()
+        defaults.set(true, forKey: "overlayAnswerOnly")
+        let host = NSHostingView(rootView: OverlayView(coordinator: app, transcriptPreferences: defaults))
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 400, height: 620), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host; window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(defaults.bool(forKey: "overlayAnswerOnly"), "no tips: answers-only mode is kept")
+        app.onboarding.replayTips()
+        XCTAssertNotNil(app.onboarding.visibleTip)
+        for _ in 0..<40 where defaults.bool(forKey: "overlayAnswerOnly") {
+            host.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertFalse(defaults.bool(forKey: "overlayAnswerOnly"))
+        app.onboarding.dismissTips()
+        await app.shutdown()
+    }
     @MainActor private func render(_ host: NSView, size: NSSize, to url: URL) async throws {
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host; window.orderFrontRegardless()
@@ -793,6 +867,51 @@ final class HybridLanguageTests: XCTestCase {
         store.update(lines: [line1, line2])
         try await Task.sleep(nanoseconds: 180_000_000)
         XCTAssertEqual(rateLimitFail.calls, 1, "429 backoff must prevent immediate retry storm on next line")
+        store.stop()
+    }
+
+    @MainActor func testTranslationRetriesAfterRateLimitBackoffAndCapsRetries() async throws {
+        final class FlakyTranslator: ReasoningProvider, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _calls = 0
+            let failuresBeforeSuccess: Int
+            var calls: Int { lock.withLock { _calls } }
+            init(failuresBeforeSuccess: Int) { self.failuresBeforeSuccess = failuresBeforeSuccess }
+            func stream(_ request: AnswerRequest) -> AsyncThrowingStream<String, Error> {
+                let attempt = lock.withLock { () -> Int in _calls += 1; return _calls }
+                let limit = failuresBeforeSuccess
+                return AsyncThrowingStream { cont in
+                    if attempt <= limit {
+                        cont.finish(throwing: ServiceHTTPFailure(status: 429))
+                    } else {
+                        cont.yield("重试成功")
+                        cont.finish()
+                    }
+                }
+            }
+        }
+
+        // 1. Transient 429 retries after backoff and produces translation.
+        let recoverable = FlakyTranslator(failuresBeforeSuccess: 1)
+        let store = TranscriptTranslationStore()
+        store.rateLimitBackoffSeconds = 0.05
+        let line = TranscriptLine(speaker: .them, at: Date(), content: "Retry me after 429.")
+        store.start(target: .simplified, provider: recoverable, lines: [line])
+        for _ in 0..<40 where store.text(for: line) == nil {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(store.text(for: line), "重试成功", "Line must be retried and translated after 429 backoff")
+        XCTAssertEqual(recoverable.calls, 2)
+        XCTAssertFalse(store.failed)
+        store.stop()
+
+        // 2. Persistent 429 stops retrying after bounded attempts instead of looping forever.
+        let alwaysFail = FlakyTranslator(failuresBeforeSuccess: 99)
+        store.rateLimitBackoffSeconds = 0.05
+        store.start(target: .simplified, provider: alwaysFail, lines: [line])
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertLessThanOrEqual(alwaysFail.calls, 3, "Persistent failures must stop after bounded retries")
+        XCTAssertGreaterThanOrEqual(alwaysFail.calls, 2, "Must retry at least once before giving up")
         store.stop()
     }
 

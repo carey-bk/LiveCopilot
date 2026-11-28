@@ -35,7 +35,7 @@ enum DocumentParser {
     private static let documentTooLargeMessage = "Document is too large to extract safely. Split it into smaller documents."
     private static let docxUnreadableMessage = "DOCX document is unreadable or corrupted."
     private static let unsupportedEncodingMessage = "Save this text document as UTF-8, UTF-16 (with BOM), or GB18030 and retry."
-    private static let ambiguousEncodingMessage = "Text encoding is ambiguous (could be GB18030 or Western/Latin-1). Save the file as UTF-8 or select an explicit encoding before importing."
+    private static let ambiguousEncodingMessage = "Text encoding is ambiguous (could be GB18030 or Western/Latin-1). Save the file as UTF-8 and try importing again."
     private static let gb18030Encoding = String.Encoding(
         rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
     )
@@ -329,7 +329,7 @@ enum DocumentParser {
             var totalBytes = 0
             for index in 0..<pdf.pageCount {
                 try Task.checkCancellation()
-                guard let text = pdf.page(at: index)?.string else { continue }
+                guard let text = autoreleasepool(invoking: { pdf.page(at: index)?.string }) else { continue }
                 totalBytes += text.utf8.count
                 guard totalBytes <= maxExtractedBytes else {
                     throw CopilotError.message(documentTooLargeMessage)

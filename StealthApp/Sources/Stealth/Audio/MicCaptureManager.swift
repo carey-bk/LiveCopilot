@@ -298,7 +298,7 @@ private final class MicEngine: @unchecked Sendable {
             return .success(EngineRef(engine: engine))
         } catch {
             CaptureDiagnostics.record(.micFailed, code: (error as NSError).code, details: CaptureDiagnostics.errorDetails(error))
-            DebugLog.log("MIC capture FAILED: \(error.localizedDescription)")
+            DebugLog.log("MIC capture FAILED err=\((error as NSError).domain):\((error as NSError).code)")
             removeTap()
             return .failure(error.localizedDescription)
         }

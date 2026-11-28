@@ -49,18 +49,25 @@ final class OverlayResizeView: NSView {
         if edge == .right, let hit = super.hitTest(point), let scroller = Self.edgeScroller(near: hit, at: point, in: self) {
             return scroller
         }
+        // Keep the outer 12 pt L-strip of the top-left corner for diagonal resizing, while
+        // letting the inner Logo drag region keep its normal hit testing.
+        if edge == [.left, .top], local.x >= Self.border, local.y <= bounds.maxY - Self.border,
+           let hit = super.hitTest(point), hit is OverlayHeaderDragView {
+            return hit
+        }
         if !edge.isEmpty { return self }
         return super.hitTest(point)
     }
     /// An overlay scroller that has faded out does not claim hits itself, so look it up from the
-    /// scroll view under the point and hand it the click whenever that list can scroll.
+    /// scroll view under the point and hand it the click whenever the point lands on its knob.
     private static func edgeScroller(near hit: NSView, at point: NSPoint, in root: NSView) -> NSScroller? {
         let scrollView = (hit as? NSScrollView) ?? hit.enclosingScrollView
         guard let scrollView, let scroller = scrollView.verticalScroller, !scroller.isHidden,
               let document = scrollView.documentView,
               document.frame.height > scrollView.contentView.bounds.height + 1 else { return nil }
         let local = root.convert(point, from: root.superview)
-        return scroller.convert(scroller.bounds, to: root).contains(local) ? scroller : nil
+        let knobRect = scroller.convert(scroller.rect(for: .knob), to: root)
+        return !knobRect.isEmpty && knobRect.contains(local) ? scroller : nil
     }
     override func resetCursorRects() {
         let b = Self.border, c = Self.corner, w = bounds.width, h = bounds.height
@@ -71,12 +78,16 @@ final class OverlayResizeView: NSView {
         addCursorRect(NSRect(x: c, y: h-b, width: w - 2*c, height: b), cursor: .resizeUpDown)
         for (x, y, symbol) in [(CGFloat(0), CGFloat(0), "arrow.up.right.and.arrow.down.left"),
                                 (w-c, h-c, "arrow.up.right.and.arrow.down.left"),
-                                (CGFloat(0), h-c, "arrow.up.left.and.arrow.down.right"),
                                 (w-c, CGFloat(0), "arrow.up.left.and.arrow.down.right")] {
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
             let cursor = NSCursor(image: image, hotSpot: NSPoint(x: image.size.width/2, y: image.size.height/2))
             addCursorRect(NSRect(x: x, y: y, width: c, height: c), cursor: cursor)
         }
+        // Top-left corner uses outer L-strips so hovering over the Logo drag region keeps the normal cursor.
+        let topLeftImage = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)!
+        let topLeftCursor = NSCursor(image: topLeftImage, hotSpot: NSPoint(x: topLeftImage.size.width/2, y: topLeftImage.size.height/2))
+        addCursorRect(NSRect(x: 0, y: h-c, width: b, height: c), cursor: topLeftCursor)
+        addCursorRect(NSRect(x: 0, y: h-b, width: c, height: b), cursor: topLeftCursor)
     }
     private var rightEdgeTracking: NSTrackingArea?
     override func updateTrackingAreas() {

@@ -199,6 +199,40 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(current.hasUpdate, "The host build is lower but its public version is the same")
     }
 
+    /// A GitHub network failure that the abort handler retries on the mirror must not first flash
+    /// a failure; other failures, and failures on the mirror, are shown.
+    @MainActor func testNetworkFailureBeforeMirrorRetryIsNotShownAsFailure() {
+        let name = "LiveCopilot-Update-Mirror-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let controller = AppUpdateController(mock: true, version: "2.9.0", defaults: defaults)
+        XCTAssertTrue(controller.defersErrorToMirrorRetry(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
+        XCTAssertTrue(controller.defersErrorToMirrorRetry(NSError(domain: "SUSparkleErrorDomain", code: 2001)), "download failure")
+        XCTAssertFalse(controller.defersErrorToMirrorRetry(NSError(domain: "SUSparkleErrorDomain", code: 3001)), "signature failure")
+        UpdateSource(defaults: defaults).preferMirror()
+        XCTAssertFalse(controller.defersErrorToMirrorRetry(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)),
+                       "already on the mirror: no further retry, so the failure is shown")
+    }
+
+    /// While a held-back failure waits for the mirror retry, Sparkle's dismissal of the failed
+    /// attempt keeps the shown progress; once cancelled, dismissal resets as before.
+    @MainActor func testDismissalWhileAwaitingMirrorRetryKeepsPhase() {
+        let name = "LiveCopilot-Update-Dismiss-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let controller = AppUpdateController(mock: true, version: "2.9.0", defaults: defaults)
+        controller.recordAvailable(.init(version: ReleaseVersion("2.9.1")!, notes: "Stability", supportsInAppInstall: true))
+        controller.ready { _ in }
+        XCTAssertTrue(controller.defersErrorToMirrorRetry(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)))
+        controller.dismissInstallation()
+        XCTAssertEqual(controller.phase, .readyToInstall, "retry pending: phase unchanged")
+        controller.cancelDownload()
+        XCTAssertEqual(controller.phase, .available)
+        controller.ready { _ in }
+        controller.dismissInstallation()
+        XCTAssertEqual(controller.phase, .available, "no retry pending: dismissal resets")
+    }
+
     @MainActor func testDismissInstallationResetsReadyToInstallAndNeverWedgesListening() {
         let controller = AppUpdateController(mock: true, version: "2.9.0")
         controller.recordAvailable(.init(version: ReleaseVersion("2.9.1")!, notes: "Stability", supportsInAppInstall: true))
@@ -213,6 +247,41 @@ final class AppUpdateTests: XCTestCase {
         controller.restartToInstall()
         XCTAssertFalse(controller.installationCommitted)
         XCTAssertNotEqual(controller.phase, .installing)
+    }
+
+    @MainActor func testSourceProbeBlockedOrCancelledResetsStateWithoutStartingUpdater() {
+        let controller = AppUpdateController(mock: true, version: "2.9.0")
+        var updaterStarted = 0
+
+        // 1. Blocked after probe with no cached update: do not invoke updater, enter .failed with blocking message so menu wait state closes.
+        controller.blockingReason = { "listening" }
+        controller.completeSourceProbe(cancelled: false) { updaterStarted += 1 }
+        XCTAssertEqual(updaterStarted, 0)
+        XCTAssertFalse(controller.manualCheck)
+        XCTAssertEqual(controller.message, "请先结束监听、索引或模型准备，再检查更新。")
+        XCTAssertEqual(controller.phase, .failed)
+
+        // 2. Blocked after probe with an available update: also enters .failed with blocking message.
+        controller.recordAvailable(.init(version: ReleaseVersion("2.9.1")!, notes: "Fix", supportsInAppInstall: true))
+        controller.completeSourceProbe(cancelled: false) { updaterStarted += 1 }
+        XCTAssertEqual(updaterStarted, 0)
+        XCTAssertFalse(controller.manualCheck)
+        XCTAssertEqual(controller.message, "请先结束监听、索引或模型准备，再检查更新。")
+        XCTAssertEqual(controller.phase, .failed)
+
+        // 3. Cancelled probe never starts updater.
+        controller.blockingReason = { nil }
+        controller.completeSourceProbe(cancelled: true) { updaterStarted += 1 }
+        XCTAssertEqual(updaterStarted, 0)
+
+        // 4. Unblocked, non-cancelled probe starts updater.
+        controller.completeSourceProbe(cancelled: false) { updaterStarted += 1 }
+        XCTAssertEqual(updaterStarted, 1)
+
+        // 5. cancelDownload clears manualCheck and restores phase.
+        controller.cancelDownload()
+        XCTAssertFalse(controller.manualCheck)
+        XCTAssertEqual(controller.phase, .available)
     }
 
 }

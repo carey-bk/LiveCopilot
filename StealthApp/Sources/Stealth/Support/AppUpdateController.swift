@@ -58,10 +58,20 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
     private var latestVerifiedRelease: UpdateRelease?
     private var verifiedVersionCount = 0
     private var requestedInstall: ReleaseVersion?
+    /// The version whose download the user authorized and Sparkle started. It outlives a failed
+    /// attempt so the one mirror retry continues the install instead of only re-checking.
+    private var pendingInstall: ReleaseVersion?
+    /// A mirror retry is scheduled; errors from the failed GitHub attempt are not shown.
+    private var mirrorRetryScheduled = false
+    /// A failure was held back for the mirror retry and Sparkle's abort has not arrived yet.
+    private var awaitingMirrorAbort = false
+    /// Between the failed GitHub attempt and the mirror retry: the progress shown stays as it was.
+    private var mirrorRetryPending: Bool { mirrorRetryScheduled || awaitingMirrorAbort }
     private var installReply: ((SPUUserUpdateChoice) -> Void)?
     private var postponedRelaunch: (() -> Void)?
     private var cancellation: (() -> Void)?
-    private var manualCheck = false
+    private var probeTask: Task<Void, Never>?
+    private(set) var manualCheck = false
     private var deferredCheck = false
     private var expectedBytes: UInt64 = 0
     private var receivedBytes: UInt64 = 0
@@ -152,7 +162,24 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         guard enabled, canCheck, !isWorking else { return }
         guard blockingReason() == nil else { message = "请先结束监听、索引或模型准备，再检查更新。"; return }
         manualCheck = true; message = ""; phase = .checking
-        Task { await refreshSource(); updater?.checkForUpdates() }
+        probeTask?.cancel()
+        probeTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshSource()
+            self.completeSourceProbe(cancelled: Task.isCancelled) {
+                self.updater?.checkForUpdates()
+            }
+        }
+    }
+    func completeSourceProbe(cancelled: Bool, startUpdater: () -> Void) {
+        guard !cancelled else { return }
+        probeTask = nil
+        guard blockingReason() == nil else {
+            manualCheck = false
+            fail("请先结束监听、索引或模型准备，再检查更新。")
+            return
+        }
+        startUpdater()
     }
     func setAutomaticChecks(_ enabled: Bool) { guard self.enabled else { return }; updater?.automaticallyChecksForUpdates = enabled }
     func remindLater() { bannerDismissed = true }
@@ -183,7 +210,11 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         }
     }
     func cancelDownload() {
-        cancellation?(); cancellation = nil; requestedInstall = nil
+        // Also calls off a scheduled mirror retry or in-flight source probe, which would otherwise re-authorize or start the check.
+        probeTask?.cancel(); probeTask = nil
+        cancellation?(); cancellation = nil; requestedInstall = nil; pendingInstall = nil
+        manualCheck = false
+        mirrorRetryScheduled = false; awaitingMirrorAbort = false
         phase = hasUpdate ? .available : .idle; progress = nil
     }
     func activityDidChange() {
@@ -229,19 +260,35 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         let ns = error as NSError
         if ns.domain == SUSparkleErrorDomain && ns.code == 1001 { return }
         DebugLog.log("updater.abort domain=\(ns.domain) code=\(ns.code) mirror=\(source.usesMirror())")
+        awaitingMirrorAbort = false
         // GitHub could not be reached for the feed or the download: retry once on the mirror,
         // keeping a requested install so it continues there.
-        if !retriedOnMirror, !source.usesMirror(), UpdateSource.isNetworkFailure(ns) {
+        if canRetryOnMirror(ns) {
             retriedOnMirror = true
             source.preferMirror()
-            let userInitiated = manualCheck || requestedInstall != nil
+            let install = requestedInstall ?? pendingInstall
+            let userInitiated = manualCheck || install != nil
+            mirrorRetryScheduled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self, let updater = self.updater else { return }
-                if userInitiated { self.phase = .checking; updater.checkForUpdates() } else { updater.checkForUpdatesInBackground() }
+                guard let self, self.mirrorRetryScheduled else { return }  // cancelled meanwhile
+                self.mirrorRetryScheduled = false
+                guard let updater = self.updater else { return }
+                // Listening, indexing or model preparation began during the wait: do not start.
+                guard self.blockingReason() == nil else {
+                    self.requestedInstall = nil; self.pendingInstall = nil; self.cancellation = nil; self.progress = nil
+                    if userInitiated { self.manualCheck = false; self.fail("请先结束监听、索引或模型准备，再检查更新。") }
+                    else { self.deferredCheck = true; self.phase = self.hasUpdate ? .available : .idle }
+                    return
+                }
+                if userInitiated {
+                    // Re-arm the authorization the first attempt consumed, so found() installs.
+                    self.requestedInstall = install; self.pendingInstall = nil; self.manualCheck = true
+                    self.phase = .checking; updater.checkForUpdates()
+                } else { updater.checkForUpdatesInBackground() }
             }
             return
         }
-        requestedInstall = nil
+        requestedInstall = nil; pendingInstall = nil
         if manualCheck || [.downloading, .extracting, .installing].contains(phase) { fail("检查或更新失败，请检查网络后重试。") }
         else if phase == .checking { phase = hasUpdate ? .available : .idle }
         manualCheck = false
@@ -262,7 +309,22 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         if stage == .installing { ready(reply); return }
         let authorized = requestedInstall == version && blockingReason() == nil && entry.supportsInAppInstall
         requestedInstall = nil; manualCheck = false
-        if authorized { phase = .downloading; reply(.install) } else { reply(.dismiss) }
+        if authorized { pendingInstall = version; phase = .downloading; reply(.install) } else { reply(.dismiss) }
+    }
+    private func canRetryOnMirror(_ error: NSError) -> Bool {
+        !retriedOnMirror && !source.usesMirror() && UpdateSource.isNetworkFailure(error)
+    }
+    /// Sparkle reports a failed attempt to the user driver before the delegate's abort. A network
+    /// failure that the abort will retry on the mirror is not shown as a failure meanwhile.
+    /// Relies on Sparkle 2.10.0's order: showUpdaterError, then (after acknowledgement, one main-
+    /// queue hop) dismissUpdateInstallation, then updater(_:didAbortWithError:), which clears
+    /// `awaitingMirrorAbort`. If an upgrade could skip the abort, the phase would stay at
+    /// .downloading until Cancel: re-check this order whenever the Sparkle version changes.
+    func defersErrorToMirrorRetry(_ error: NSError) -> Bool {
+        if mirrorRetryScheduled { return true }
+        guard canRetryOnMirror(error) else { return false }
+        awaitingMirrorAbort = true
+        return true
     }
     func notFound(_ error: NSError) {
         // A marketing-newer release whose build/OS cannot be installed safely uses the official download page.
@@ -278,7 +340,7 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         }
         requestedInstall = nil; manualCheck = false
     }
-    func ready(_ reply: @escaping (SPUUserUpdateChoice) -> Void) { installReply = reply; phase = .readyToInstall; progress = nil }
+    func ready(_ reply: @escaping (SPUUserUpdateChoice) -> Void) { installReply = reply; pendingInstall = nil; phase = .readyToInstall; progress = nil }
     fileprivate func fail(_ text: String) { message = text; phase = .failed; installationCommitted = false; requestedInstall = nil }
     fileprivate func checking(_ cancel: @escaping () -> Void) { cancellation = cancel; phase = .checking }
     fileprivate func downloading(_ cancel: @escaping () -> Void) {
@@ -288,8 +350,12 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
     fileprivate func received(_ count: UInt64) {
         receivedBytes += count; if expectedBytes > 0 { progress = min(1, Double(receivedBytes) / Double(expectedBytes)) }
     }
-    fileprivate func extracting(_ value: Double? = nil) { cancellation = nil; phase = .extracting; progress = value }
+    fileprivate func extracting(_ value: Double? = nil) { cancellation = nil; pendingInstall = nil; phase = .extracting; progress = value }
     func dismissInstallation() {
+        // Sparkle dismisses the failed GitHub attempt; the mirror retry continues it, so keep the
+        // phase (downloading/checking) and the install authorization until the retry runs.
+        // Call order verified against Sparkle 2.10.0 (see defersErrorToMirrorRetry).
+        if mirrorRetryPending { cancellation = nil; installReply = nil; return }
         cancellation = nil; installReply = nil; requestedInstall = nil; manualCheck = false; progress = nil
         if [.checking, .downloading, .extracting, .readyToInstall, .installing].contains(phase) {
             installationCommitted = false
@@ -319,7 +385,10 @@ private final class AppUpdateDriver: NSObject, SPUUserDriver {
     func showUpdateReleaseNotes(with downloadData: SPUDownloadData) { owner?.notes(downloadData) }
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) { owner?.notFound(error as NSError); acknowledgement() }
-    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) { owner?.fail("更新失败，请检查网络或稍后重试。"); acknowledgement() }
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        if owner?.defersErrorToMirrorRetry(error as NSError) != true { owner?.fail("更新失败，请检查网络或稍后重试。") }
+        acknowledgement()
+    }
     func showDownloadInitiated(cancellation: @escaping () -> Void) { owner?.downloading(cancellation) }
     func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) { owner?.expected(expectedContentLength) }
     func showDownloadDidReceiveData(ofLength length: UInt64) { owner?.received(length) }

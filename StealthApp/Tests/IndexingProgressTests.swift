@@ -33,7 +33,6 @@ final class IndexingProgressTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = ControlledProgressEmbedding()
         let app = coordinator(provider: provider, root: root)
-        defer { Task { await app.shutdown() } }
         let index = try XCTUnwrap(app.knowledge)
         _ = try await index.importDocument(fixture("existing", paragraphs: 1, root: root), provider: MockEmbeddingProvider())
         let first = try fixture("first", paragraphs: 40, root: root)
@@ -70,6 +69,7 @@ final class IndexingProgressTests: XCTestCase {
         XCTAssertEqual(app.indexingCompletedDocumentCount, 3)
         XCTAssertEqual(app.indexingProgress, 1)
         reindexCompletion.cancel()
+        await app.shutdown()
     }
 
     @MainActor func testFailedBatchNeverCompletesAndRetryStartsANewSingleDocumentBatch() async throws {
@@ -77,7 +77,6 @@ final class IndexingProgressTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let app = coordinator(provider: ControlledProgressEmbedding(failSecondCall: true), root: root)
-        defer { Task { await app.shutdown() } }
         let files = try ["first", "failed", "not-started"].map { try fixture($0, paragraphs: 60, root: root) }
         let stopped = expectation(description: "batch stops after failure")
         let completion = app.$isIndexing.dropFirst().filter { !$0 }.prefix(1).sink { _ in stopped.fulfill() }
@@ -103,6 +102,7 @@ final class IndexingProgressTests: XCTestCase {
         XCTAssertEqual(app.indexingProgress, 1)
         XCTAssertEqual(app.indexingCompletedDocumentCount, 1)
         retryCompletion.cancel()
+        await app.shutdown()
     }
 
     func testLocalSmallDocumentReportsEveryChunkBeforeCompletion() async throws {

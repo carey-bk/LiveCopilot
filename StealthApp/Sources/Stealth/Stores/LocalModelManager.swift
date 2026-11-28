@@ -22,7 +22,7 @@ final class LocalModelManager: ObservableObject {
         }
     }
     private static let verifiedKey = "livecopilot.localEmbedding.verified"
-    private var verificationDefaults: UserDefaults { .standard }
+    private let verificationDefaults: UserDefaults
     /// Passed its last self-check and is still installed. A relaunch shows this until a new check
     /// completes; only a failed check, or deleting the model, clears it.
     var embeddingLastVerified: Bool {
@@ -37,8 +37,8 @@ final class LocalModelManager: ObservableObject {
     private let checker: @Sendable (LocalModelKind, URL) async throws -> LocalModelHealth
     private var task: Task<Void, Never>?
     private let installation: (@MainActor (LocalModelKind, URL) async throws -> Void)?
-    init(root: URL, checker: @escaping @Sendable (LocalModelKind, URL) async throws -> LocalModelHealth = { try await LocalModelSelfCheck.run($0, root: $1) }, embeddingVerifier: (@MainActor (URL) async throws -> Void)? = nil, installation: (@MainActor (LocalModelKind, URL) async throws -> Void)? = nil) {
-        self.root = root; self.checker = checker; self.installation = installation; self.embeddingVerifier = embeddingVerifier; refresh()
+    init(root: URL, defaults: UserDefaults = .standard, checker: @escaping @Sendable (LocalModelKind, URL) async throws -> LocalModelHealth = { try await LocalModelSelfCheck.run($0, root: $1) }, embeddingVerifier: (@MainActor (URL) async throws -> Void)? = nil, installation: (@MainActor (LocalModelKind, URL) async throws -> Void)? = nil) {
+        self.root = root; self.verificationDefaults = defaults; self.checker = checker; self.installation = installation; self.embeddingVerifier = embeddingVerifier; refresh()
     }
     func refresh() {
         installed = Set(LocalModelKind.allCases.filter { $0.isInstalled(in: root) })

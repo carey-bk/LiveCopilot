@@ -105,24 +105,24 @@ struct AppSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        professionalTermsEnabled = try c.decodeIfPresent(Bool.self, forKey: .professionalTermsEnabled) ?? false
-        professionalTerms = ProfessionalTerms.clean((try c.decodeIfPresent([String].self, forKey: .professionalTerms) ?? ProfessionalTerms.examples).joined(separator: "\n"))
-        knowledgeMode = try c.decodeIfPresent(KnowledgeMode.self, forKey: .knowledgeMode) ?? knowledgeMode
-        answerLanguage = try c.decodeIfPresent(AnswerLanguage.self, forKey: .answerLanguage) ?? answerLanguage
-        listeningService = try c.decodeIfPresent(ListeningService.self, forKey: .listeningService) ?? listeningService
-        liveSpeechLanguage = try c.decodeIfPresent(LiveSpeechLanguage.self, forKey: .liveSpeechLanguage) ?? liveSpeechLanguage
-        appleSpeechLanguage = try c.decodeIfPresent(AppleSpeechLanguage.self, forKey: .appleSpeechLanguage) ?? appleSpeechLanguage
-        embeddingService = try c.decodeIfPresent(EmbeddingService.self, forKey: .embeddingService) ?? embeddingService
-        liveModel = try c.decodeIfPresent(String.self, forKey: .liveModel) ?? liveModel
-        reasoningModel = try c.decodeIfPresent(String.self, forKey: .reasoningModel) ?? reasoningModel
-        embeddingModel = try c.decodeIfPresent(String.self, forKey: .embeddingModel) ?? embeddingModel
-        reasoningEffort = try c.decodeIfPresent(String.self, forKey: .reasoningEffort) ?? reasoningEffort
-        openAIProcessing = try c.decodeIfPresent(AnalysisProcessing.self, forKey: .openAIProcessing) ?? .standard
-        mode = try c.decodeIfPresent(OperatingMode.self, forKey: .mode) ?? mode
-        scenario = try c.decodeIfPresent(ScenarioProfile.self, forKey: .scenario) ?? scenario
-        automaticSuggestions = try c.decodeIfPresent(Bool.self, forKey: .automaticSuggestions) ?? automaticSuggestions
-        answerTranslationEnabled = try c.decodeIfPresent(Bool.self, forKey: .answerTranslationEnabled) ?? false
-        if let languages = try c.decodeIfPresent([String].self, forKey: .answerTranslationLanguages) {
+        professionalTermsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .professionalTermsEnabled)) ?? false
+        professionalTerms = ProfessionalTerms.clean(((try? c.decodeIfPresent([String].self, forKey: .professionalTerms)) ?? ProfessionalTerms.examples).joined(separator: "\n"))
+        knowledgeMode = (try? c.decodeIfPresent(KnowledgeMode.self, forKey: .knowledgeMode)) ?? knowledgeMode
+        answerLanguage = (try? c.decodeIfPresent(AnswerLanguage.self, forKey: .answerLanguage)) ?? answerLanguage
+        listeningService = (try? c.decodeIfPresent(ListeningService.self, forKey: .listeningService)) ?? listeningService
+        liveSpeechLanguage = (try? c.decodeIfPresent(LiveSpeechLanguage.self, forKey: .liveSpeechLanguage)) ?? liveSpeechLanguage
+        appleSpeechLanguage = (try? c.decodeIfPresent(AppleSpeechLanguage.self, forKey: .appleSpeechLanguage)) ?? appleSpeechLanguage
+        embeddingService = (try? c.decodeIfPresent(EmbeddingService.self, forKey: .embeddingService)) ?? embeddingService
+        liveModel = (try? c.decodeIfPresent(String.self, forKey: .liveModel)) ?? liveModel
+        reasoningModel = (try? c.decodeIfPresent(String.self, forKey: .reasoningModel)) ?? reasoningModel
+        embeddingModel = (try? c.decodeIfPresent(String.self, forKey: .embeddingModel)) ?? embeddingModel
+        reasoningEffort = (try? c.decodeIfPresent(String.self, forKey: .reasoningEffort)) ?? reasoningEffort
+        openAIProcessing = (try? c.decodeIfPresent(AnalysisProcessing.self, forKey: .openAIProcessing)) ?? .standard
+        mode = (try? c.decodeIfPresent(OperatingMode.self, forKey: .mode)) ?? mode
+        scenario = (try? c.decodeIfPresent(ScenarioProfile.self, forKey: .scenario)) ?? scenario
+        automaticSuggestions = (try? c.decodeIfPresent(Bool.self, forKey: .automaticSuggestions)) ?? automaticSuggestions
+        answerTranslationEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .answerTranslationEnabled)) ?? false
+        if let languages = try? c.decodeIfPresent([String].self, forKey: .answerTranslationLanguages) {
             var seen = Set<TranslationLanguage>()
             answerTranslationLanguages = Array(languages.compactMap(TranslationLanguage.init(rawValue:)).filter { seen.insert($0).inserted }
                 .prefix(TranslationLanguage.maximum))
@@ -130,32 +130,32 @@ struct AppSettings: Codable, Equatable {
             // Former sentence pairs: Chinese answers gained English, English answers gained Chinese.
             answerTranslationLanguages = [.english, .simplifiedChinese]
         }
-        additionalAnswerInstructions = String((try c.decodeIfPresent(String.self, forKey: .additionalAnswerInstructions) ?? "").prefix(4000))
-        continuousQuestionPolicy = try c.decodeIfPresent(ContinuousQuestionPolicy.self, forKey: .continuousQuestionPolicy) ?? .update
-        let threshold = try c.decodeIfPresent(Double.self, forKey: .layaThreshold) ?? layaThreshold
+        additionalAnswerInstructions = String(((try? c.decodeIfPresent(String.self, forKey: .additionalAnswerInstructions)) ?? "").prefix(4000))
+        continuousQuestionPolicy = (try? c.decodeIfPresent(ContinuousQuestionPolicy.self, forKey: .continuousQuestionPolicy)) ?? .update
+        let threshold = (try? c.decodeIfPresent(Double.self, forKey: .layaThreshold)) ?? layaThreshold
         layaThreshold = JevThreshold.snapped(threshold)
-        recapEnabled = try c.decodeIfPresent(Bool.self, forKey: .recapEnabled) ?? recapEnabled
-        followUpEnabled = try c.decodeIfPresent(Bool.self, forKey: .followUpEnabled) ?? followUpEnabled
-        includeConversation = try c.decodeIfPresent(Bool.self, forKey: .includeConversation) ?? includeConversation
-        retrievalCount = try c.decodeIfPresent(Int.self, forKey: .retrievalCount) ?? retrievalCount
-        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? language
-        background = try c.decodeIfPresent(AppBackground.self, forKey: .background) ?? background
-        overlayAutoHeight = try c.decodeIfPresent(Bool.self, forKey: .overlayAutoHeight) ?? overlayAutoHeight
-        overlayEdgeHide = try c.decodeIfPresent(Bool.self, forKey: .overlayEdgeHide) ?? overlayEdgeHide
-        showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? showMenuBarIcon
-        excludeOverlayFromCapture = try c.decodeIfPresent(Bool.self, forKey: .excludeOverlayFromCapture) ?? excludeOverlayFromCapture
-        reasoningService = try c.decodeIfPresent(ReasoningService.self, forKey: .reasoningService) ?? reasoningService
-        deepSeekModel = try c.decodeIfPresent(String.self, forKey: .deepSeekModel) ?? deepSeekModel
-        deepSeekEffort = try c.decodeIfPresent(String.self, forKey: .deepSeekEffort) ?? deepSeekEffort
-        compatibleBaseURL = try c.decodeIfPresent(String.self, forKey: .compatibleBaseURL) ?? compatibleBaseURL
-        compatiblePath = try c.decodeIfPresent(String.self, forKey: .compatiblePath) ?? compatiblePath
-        compatibleModel = try c.decodeIfPresent(String.self, forKey: .compatibleModel) ?? compatibleModel
-        transcriptFontSize = OverlayTypography.clamped(try c.decodeIfPresent(Double.self, forKey: .transcriptFontSize) ?? transcriptFontSize, fallback: 12)
-        answerFontSize = OverlayTypography.clamped(try c.decodeIfPresent(Double.self, forKey: .answerFontSize) ?? answerFontSize, fallback: 14)
-        transcriptExpandedLines = min(12, max(3, try c.decodeIfPresent(Int.self, forKey: .transcriptExpandedLines) ?? transcriptExpandedLines))
-        qwenConnection = try c.decodeIfPresent(AnalysisConnection.self, forKey: .qwenConnection) ?? qwenConnection
-        glmConnection = try c.decodeIfPresent(AnalysisConnection.self, forKey: .glmConnection) ?? glmConnection
-        kimiConnection = try c.decodeIfPresent(AnalysisConnection.self, forKey: .kimiConnection) ?? kimiConnection
+        recapEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .recapEnabled)) ?? recapEnabled
+        followUpEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .followUpEnabled)) ?? followUpEnabled
+        includeConversation = (try? c.decodeIfPresent(Bool.self, forKey: .includeConversation)) ?? includeConversation
+        retrievalCount = (try? c.decodeIfPresent(Int.self, forKey: .retrievalCount)) ?? retrievalCount
+        language = (try? c.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? language
+        background = (try? c.decodeIfPresent(AppBackground.self, forKey: .background)) ?? background
+        overlayAutoHeight = (try? c.decodeIfPresent(Bool.self, forKey: .overlayAutoHeight)) ?? overlayAutoHeight
+        overlayEdgeHide = (try? c.decodeIfPresent(Bool.self, forKey: .overlayEdgeHide)) ?? overlayEdgeHide
+        showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? showMenuBarIcon
+        excludeOverlayFromCapture = (try? c.decodeIfPresent(Bool.self, forKey: .excludeOverlayFromCapture)) ?? excludeOverlayFromCapture
+        reasoningService = (try? c.decodeIfPresent(ReasoningService.self, forKey: .reasoningService)) ?? reasoningService
+        deepSeekModel = (try? c.decodeIfPresent(String.self, forKey: .deepSeekModel)) ?? deepSeekModel
+        deepSeekEffort = (try? c.decodeIfPresent(String.self, forKey: .deepSeekEffort)) ?? deepSeekEffort
+        compatibleBaseURL = (try? c.decodeIfPresent(String.self, forKey: .compatibleBaseURL)) ?? compatibleBaseURL
+        compatiblePath = (try? c.decodeIfPresent(String.self, forKey: .compatiblePath)) ?? compatiblePath
+        compatibleModel = (try? c.decodeIfPresent(String.self, forKey: .compatibleModel)) ?? compatibleModel
+        transcriptFontSize = OverlayTypography.clamped((try? c.decodeIfPresent(Double.self, forKey: .transcriptFontSize)) ?? transcriptFontSize, fallback: 12)
+        answerFontSize = OverlayTypography.clamped((try? c.decodeIfPresent(Double.self, forKey: .answerFontSize)) ?? answerFontSize, fallback: 14)
+        transcriptExpandedLines = min(12, max(3, (try? c.decodeIfPresent(Int.self, forKey: .transcriptExpandedLines)) ?? transcriptExpandedLines))
+        qwenConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .qwenConnection)) ?? qwenConnection
+        glmConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .glmConnection)) ?? glmConnection
+        kimiConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .kimiConnection)) ?? kimiConnection
         retrievalCount = min(8, max(3, retrievalCount))
     }
 
@@ -210,6 +210,10 @@ struct RetrievalQuery: Equatable {
     /// The question builds on the previous turn (an anaphoric cue, or a number or key term from
     /// the previous suggested answer), so retrieval and the model see that turn too.
     var followUp = false
+    /// The question and the previous turn's question and key terms, without the recent
+    /// transcript: what a matching chunk is expected to cover.
+    var coverageText: String { coverageSource ?? lexical }
+    var coverageSource: String? = nil
     static func formulate(question: String, context: String, previousQuestion: String? = nil, previousAnswer: String? = nil) -> Self {
         let normalized = question.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         let terms = previousAnswer.map(PriorAnswer.keyTerms) ?? []
@@ -219,10 +223,11 @@ struct RetrievalQuery: Equatable {
         let carried = followUp ? terms : []
         let reference = prior.map { "Previous question: \($0)\n" } ?? ""
         let keyPoints = carried.isEmpty ? "" : "Previous answer key points: \(carried.joined(separator: ", "))\n"
+        let core = normalized + " " + (prior ?? "") + " " + carried.joined(separator: " ")
         return Self(question: normalized,
                     semantic: "Current question: \(normalized)\n\(reference)\(keyPoints)Relevant conversation: \(recent)",
-                    lexical: normalized + " " + (prior ?? "") + " " + carried.joined(separator: " ") + " " + String(recent.suffix(600)),
-                    followUp: followUp)
+                    lexical: core + " " + String(recent.suffix(600)),
+                    followUp: followUp, coverageSource: core)
     }
 }
 

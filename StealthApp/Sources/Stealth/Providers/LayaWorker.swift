@@ -267,7 +267,7 @@ final class LayaWorker: @unchecked Sendable {
     }
     /// Caller holds lock, or is deinitializing. Python creates its own group before doing work.
     private func killOwnedProcess() {
-        guard let child = process else { return }
+        guard let child = process, child.isRunning else { return }
         let pid = child.processIdentifier
         guard pid > 0 else { return }
         if getpgid(pid) == pid { _ = Darwin.kill(-pid, SIGKILL) }

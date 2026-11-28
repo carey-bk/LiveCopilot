@@ -133,6 +133,8 @@ keys, local data, or screenshots of private conversations.
 
 `prepare-sparkle.sh` downloads the official Sparkle 2.10.0 binary distribution and verifies its pinned SHA-256 before extraction. The app embeds that framework. Signing includes its updater, downloader/installer XPC services and Autoupdate helper, inside out, before signing the framework and application. The release inventory now contains ten universal Mach-O binaries.
 
+When changing the pinned Sparkle version, recheck the callback order the mirror retry relies on (`AppUpdateController.defersErrorToMirrorRetry`): `showUpdaterError`, then `dismissUpdateInstallation`, then `updater(_:didAbortWithError:)`. It was verified against 2.10.0; if an abort could be skipped, a failed download would stay at "downloading" until the user cancels.
+
 The public Ed25519 key is in `Resources/Info.plist`. The private key stays in the maintainer's login Keychain under Sparkle account `LiveCopilot`; never export it or commit it. Initial key generation uses `build/SparkleTools/bin/generate_keys --account LiveCopilot` only once. Do not regenerate the key for each release: older clients trust the existing public key.
 
 The release feed is `https://carey-bk.github.io/LiveCopilot/updates/appcast.xml`. Automatic checking defaults on for fresh 2.2 installations (2.1 defaulted off); existing saved preferences are retained. Automatic installation is disabled, system profiling is disabled, signed feeds are required, and package verification runs before extraction. Debug/mock/preview builds do not check this feed. A Debug-only QA bundle may use a loopback feed with its own identity and isolated preview data.

@@ -156,7 +156,7 @@ struct FeedbackView: View {
                 if let items {
                     LCScrollView {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(items.indices, id: \.self) { index in itemRow(index) }
+                            ForEach(items) { item in itemRow(item) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(minHeight: 120, maxHeight: .infinity)
                 } else {
@@ -183,10 +183,16 @@ struct FeedbackView: View {
         .task(id: Int(happenedAt.timeIntervalSince1970 / 600)) { await collect() }
     }
 
-    private func itemRow(_ index: Int) -> some View {
-        let item = items![index]
+    private func itemRow(_ item: FeedbackItem) -> some View {
+        let id = item.id
         return VStack(alignment: .leading, spacing: 3) {
-            Toggle(isOn: Binding(get: { items?[index].included ?? false }, set: { items?[index].included = $0 })) {
+            Toggle(isOn: Binding(
+                get: { items?.first(where: { $0.id == id })?.included ?? false },
+                set: { value in
+                    guard let index = items?.firstIndex(where: { $0.id == id }) else { return }
+                    items?[index].included = value
+                }
+            )) {
                 HStack(spacing: 6) {
                     Text(item.title).font(.callout.weight(.medium))
                     if item.sensitive { LCPill(text: b("May contain paths", "可能含路径"), tone: .warning) }

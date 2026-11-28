@@ -46,7 +46,14 @@ actor KnowledgeIndex {
         }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
     }
-    deinit { sqlite3_close(db) }
+    deinit { if let db { sqlite3_close(db) } }
+
+    func close() {
+        guard let db else { return }
+        sqlite3_close(db)
+        self.db = nil
+        denseCache = DenseCache()
+    }
 
     private func statement(_ sql: String) throws -> OpaquePointer {
         var s: OpaquePointer?
@@ -212,7 +219,10 @@ actor KnowledgeIndex {
     }
 
     private func rankedSources(query: RetrievalQuery, vector: [Float]?, model: String, limit: Int) throws -> [RetrievedSource] {
-        let terms = Set(LexicalTokenizer.retrievalTerms(query.lexical))
+        // Coverage measures the question, not the conversation: on a follow-up, `lexical` also
+        // carries 600 characters of recent transcript to widen FTS recall, and counting those
+        // terms in the denominator pushed every real match under the floor.
+        let terms = Set(LexicalTokenizer.retrievalTerms(query.coverageText))
         func coverage(_ chunk: SourceChunk) -> Double {
             guard !terms.isEmpty else { return 0 }
             return Double(terms.intersection(LexicalTokenizer.retrievalTerms(chunk.text)).count) / Double(terms.count)
@@ -251,8 +261,10 @@ actor KnowledgeIndex {
                 for hit in best { similarities[hit.chunk.id] = hit.score }
             }
         }
+        // The semantic floor applies only to chunks embedded with the query's model. Chunks of an
+        // older index have no comparable similarity and keep keyword retrieval, as Settings says.
         let fusedLexical = vector != nil && model == LocalModelKind.embeddingIdentity
-            ? lex.filter { (similarities[$0.id] ?? 0) >= 0.24 } : lex
+            ? lex.filter { $0.embeddingModel != model || (similarities[$0.id] ?? 0) >= 0.24 } : lex
         return VectorMath.fuse(lexical: fusedLexical, semantic: semantic, limit: limit).map {
             var source = $0
             source.semanticSimilarity = similarities[source.id]

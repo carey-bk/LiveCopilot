@@ -55,6 +55,7 @@ final class TranscriptTranslationStore: ObservableObject {
         let filteredValues = values.filter { ids.contains($0.key) }
         if filteredValues != values { values = filteredValues }
         completed = completed.filter { ids.contains($0.key) }
+        attempts = attempts.filter { ids.contains($0.key) }
         for line in lines where completed[line.id] != line.content {
             if let text = cache[line.content] {
                 values[line.id] = Translation(source: line.content, text: text)
@@ -72,6 +73,8 @@ final class TranscriptTranslationStore: ObservableObject {
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private var completed: [UUID: String] = [:]
+    private var attempts: [UUID: (content: String, count: Int)] = [:]
+    private static let maxAttemptsPerLine = 3
     func text(for line: TranscriptLine) -> String? {
         guard let value = values[line.id], value.source == line.content else { return nil }
         return value.text
@@ -88,7 +91,7 @@ final class TranscriptTranslationStore: ObservableObject {
         activeLine = nil; provider = nil
         enabled = false; busy = false; failed = false; lastError = nil
         circuitOpen = false; consecutiveFailures = 0; backoffUntil = 0
-        values = [:]; completed = [:]; lines = []; confirmed = []; previews = [:]; cache = [:]
+        values = [:]; completed = [:]; attempts = [:]; lines = []; confirmed = []; previews = [:]; cache = [:]
     }
     func resetSession() {
         let active = enabled, provider = provider, target = target
@@ -137,6 +140,14 @@ final class TranscriptTranslationStore: ObservableObject {
             self.pump()
         }
     }
+    private func recordLineAttemptFailure(_ line: TranscriptLine) {
+        let prev = attempts[line.id]?.content == line.content ? (attempts[line.id]?.count ?? 0) : 0
+        let next = prev + 1
+        attempts[line.id] = (line.content, next)
+        if next >= Self.maxAttemptsPerLine {
+            completed[line.id] = line.content
+        }
+    }
     private func pump() {
         guard task == nil, enabled, !circuitOpen, let provider,
               let line = lines.last(where: { completed[$0.id] != $0.content }) else { return }
@@ -152,7 +163,7 @@ final class TranscriptTranslationStore: ObservableObject {
             do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { return }
             guard let self, self.generation == token else { return }
             self.generation = UUID(); self.task?.cancel(); self.task = nil; self.activeLine = nil
-            self.values[line.id] = nil; self.completed[line.id] = line.content
+            self.values[line.id] = nil; self.recordLineAttemptFailure(line)
             self.recordFailure(CopilotError.message("Translation timed out."))
             self.busy = false; self.pump()
         }
@@ -190,6 +201,8 @@ final class TranscriptTranslationStore: ObservableObject {
                 }
                 if self.cache.count >= 80 { self.cache.removeAll() }
                 self.cache[line.content] = trimmed
+                self.completed[line.id] = line.content
+                self.attempts[line.id] = nil
                 self.failed = false
                 self.lastError = nil
                 self.consecutiveFailures = 0
@@ -197,10 +210,10 @@ final class TranscriptTranslationStore: ObservableObject {
             } catch {
                 guard let self, token == self.generation, !Task.isCancelled else { return }
                 self.values[line.id] = nil
+                self.recordLineAttemptFailure(line)
                 self.recordFailure(error)
             }
             guard let self, token == self.generation else { return }
-            self.completed[line.id] = line.content
             self.timeoutTask?.cancel(); self.activeLine = nil; self.task = nil; self.busy = false; self.pump()
         }
     }

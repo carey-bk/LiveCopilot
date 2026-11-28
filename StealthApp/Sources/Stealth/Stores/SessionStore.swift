@@ -73,7 +73,7 @@ final class SessionStore: ObservableObject {
             do {
                 try fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             } catch {
-                DebugLog.log("SessionStore: create dir failed: \(error.localizedDescription)")
+                DebugLog.log("SessionStore: create dir failed err=\((error as NSError).domain):\((error as NSError).code)")
                 return nil
             }
         }
@@ -88,7 +88,7 @@ final class SessionStore: ObservableObject {
     }
     @discardableResult
     func saveSnapshot(id: UUID = UUID(), lines: [SessionLine], startedAt: Date, endedAt: Date = Date(), fragments: [TranscriptFragment] = [], answers: [SessionAnswer]) -> SessionRecord? {
-        guard !lines.isEmpty || !answers.isEmpty else { return nil }
+        guard !lines.isEmpty || !answers.isEmpty, !deletedIDs.contains(id) else { return nil }
         var record = SessionRecord(id: id, startedAt: startedAt, endedAt: endedAt, lines: lines)
         record.fragments = fragments; record.answers = answers; record.schemaVersion = 2
         guard persist(record, isNewRecord: true) else { return nil }
@@ -100,7 +100,7 @@ final class SessionStore: ObservableObject {
     /// actual JSON durability on disk before returning. Callers can distinguish queued vs JSON-persisted
     /// vs TXT-draft-warning vs JSON-failure, and safely retry with the same `id` without creating duplicates.
     func saveSnapshotConfirmed(id: UUID = UUID(), lines: [SessionLine], startedAt: Date, endedAt: Date = Date(), fragments: [TranscriptFragment] = [], answers: [SessionAnswer]) async -> SaveResult? {
-        guard !lines.isEmpty || !answers.isEmpty else { return nil }
+        guard !lines.isEmpty || !answers.isEmpty, !deletedIDs.contains(id) else { return nil }
         var record = SessionRecord(id: id, startedAt: startedAt, endedAt: endedAt, lines: lines)
         record.fragments = fragments; record.answers = answers; record.schemaVersion = 2
         let outcome: PersistOutcome
@@ -117,6 +117,18 @@ final class SessionStore: ObservableObject {
             pendingSaveIDs.remove(record.id)
         } else {
             outcome = Self.persistOnDisk(record, in: root, draftWriter: draftWriter)
+        }
+        guard !deletedIDs.contains(record.id) else {
+            if outcome.jsonPersisted {
+                let dir = root
+                let deletedID = record.id
+                if asyncIO {
+                    ioQueue.async { _ = Self.deleteOnDisk(id: deletedID, in: dir) }
+                } else {
+                    _ = Self.deleteOnDisk(id: deletedID, in: dir)
+                }
+            }
+            return nil
         }
         applyOutcome(outcome, for: record, upsertOnSuccess: true)
         return SaveResult(record: record, outcome: outcome)
@@ -290,7 +302,7 @@ final class SessionStore: ObservableObject {
             do {
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             } catch {
-                DebugLog.log("SessionStore: create dir failed: \(error.localizedDescription)")
+                DebugLog.log("SessionStore: create dir failed err=\((error as NSError).domain):\((error as NSError).code)")
                 return false
             }
         }

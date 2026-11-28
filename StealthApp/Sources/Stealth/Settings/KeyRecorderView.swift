@@ -69,6 +69,11 @@ final class RecorderButton: NSButton {
         }
     }
 
+    /// Global shortcuts require at least one of ⌃, ⌥, or ⌘ so bare keys or Shift-only keys cannot hijack input in other apps.
+    static func isValidShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        !modifiers.intersection([.command, .option, .control]).isEmpty
+    }
+
     private func handle(_ event: NSEvent) -> NSEvent? {
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
             stopRecording()
@@ -81,8 +86,7 @@ final class RecorderButton: NSButton {
         }
         guard event.type == .keyDown else { return event } // ignore bare modifier changes
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        // Require at least one modifier so the shortcut is safe as a global hotkey.
-        guard !mods.isEmpty else { return nil }
+        guard Self.isValidShortcut(keyCode: event.keyCode, modifiers: mods) else { return nil }
 
         let carbon = HotkeyCombo.carbonModifiers(from: mods)
         let recorded = HotkeyCombo(keyCode: UInt32(event.keyCode), modifiers: carbon)

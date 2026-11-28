@@ -13,7 +13,7 @@ mkdir -p "$HOME/Applications"
 # ad-hoc signature changes with every build. Choose one with LIVECOPILOT_SIGNING_IDENTITY or
 # put its name or SHA-1 in the untracked .signing/identity. The bundle version is left alone.
 SIGN_ID="${LIVECOPILOT_SIGNING_IDENTITY:-}"
-if [[ -z "$SIGN_ID" && -s .signing/identity ]]; then SIGN_ID="$(head -n 1 .signing/identity)"; fi
+if [[ -z "$SIGN_ID" && -s .signing/identity ]]; then SIGN_ID="$(head -n 1 .signing/identity | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"; fi
 if [[ -z "$SIGN_ID" ]] && security find-identity -v -p codesigning 2>/dev/null | /usr/bin/grep -q 'LiveCopilot Local Signing'; then SIGN_ID='LiveCopilot Local Signing'; fi
 if [[ -z "$SIGN_ID" ]]; then
   SIGN_ID='-'
@@ -26,7 +26,7 @@ PLIST_BUDDY=/usr/libexec/PlistBuddy
 NEW_VERSION="$($PLIST_BUDDY -c 'Print :CFBundleShortVersionString' "$BUILT/Contents/Info.plist")"
 OLD_VERSION="$($PLIST_BUDDY -c 'Print :CFBundleShortVersionString' "$DEST/Contents/Info.plist" 2>/dev/null || true)"
 OLD_BUILD="$($PLIST_BUDDY -c 'Print :CFBundleVersion' "$DEST/Contents/Info.plist" 2>/dev/null || true)"
-if [[ "$NEW_VERSION" == "$OLD_VERSION" && -n "$OLD_BUILD" && "$OLD_BUILD" != "1" ]]; then BUILD="$OLD_BUILD"; else BUILD="$(date +%Y%m%d.%H%M%S)"; fi
+if [[ "$NEW_VERSION" == "$OLD_VERSION" && "$OLD_BUILD" =~ ^[0-9]+(\.[0-9]+)*$ && "$OLD_BUILD" != "1" ]]; then BUILD="$OLD_BUILD"; else BUILD="$(date +%Y%m%d.%H%M%S)"; fi
 $PLIST_BUDDY -c "Set :CFBundleVersion $BUILD" "$BUILT/Contents/Info.plist"
 codesign --force --sign "$SIGN_ID" --entitlements Resources/LiveCopilot.entitlements "$BUILT"
 codesign --verify --deep --strict "$BUILT"
@@ -45,5 +45,7 @@ rm -rf "$DEST.installing"
 cp -R "$BUILT" "$DEST.installing"
 rm -rf "$DEST"
 mv "$DEST.installing" "$DEST"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [[ -x "$LSREGISTER" && -d "$BUILT" ]]; then "$LSREGISTER" -u "$BUILT" >/dev/null 2>&1 || true; fi
 echo "Installed: $DEST"
 open "$DEST" --args "$@"

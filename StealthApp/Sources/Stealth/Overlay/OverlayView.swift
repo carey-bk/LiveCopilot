@@ -116,6 +116,12 @@ struct OverlayView: View {
                 .transition(.opacity)
         }
         .lcAnimation(LC.Motion.quick, value: onboarding.visibleTip)
+        // The tips and their highlights live in the full view. Showing them from answers-only mode
+        // (Settings → Overlay tips, or a tour left active across a relaunch) would leave an
+        // invisible tour that also keeps the docked window from tucking away.
+        .onChange(of: onboarding.visibleTip, initial: true) { _, tip in
+            if tip != nil && answerOnly { answerOnly = false }
+        }
         .background { WindowBackgroundView(style: coordinator.settings.background, isOverlay: true) }
         .clipShape(RoundedRectangle(cornerRadius: LC.Radius.panel))
         .preferredColorScheme(coordinator.settings.background.usesLightAppearance ? .light : nil)
@@ -343,7 +349,7 @@ struct OverlayView: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!coordinator.isTransitioning)
-        .help(title + " · " + hotkeys.toggleListening.display)
+        .help(title + (hotkeys.toggleListening.isAssigned ? " · " + hotkeys.toggleListening.display : ""))
         .accessibilityLabel(title)
         .accessibilityIdentifier("overlay-toggle-listening")
         .onboardingHighlight((onboarding.visibleTip == .start && !onboarding.state.prefersTyping) || onboarding.visibleTip == .window)
@@ -564,7 +570,7 @@ struct OverlayView: View {
             // Not .disabled: the dimmed style would hide the start-up spinner. Taps are ignored instead.
             .allowsHitTesting(!coordinator.isTransitioning)
             .accessibilityAddTraits(coordinator.isTransitioning ? .updatesFrequently : [])
-            .help(t(coordinator.isRunning ? "Stop listening" : "Start listening") + " · " + hotkeys.toggleListening.display)
+            .help(t(coordinator.isRunning ? "Stop listening" : "Start listening") + (hotkeys.toggleListening.isAssigned ? " · " + hotkeys.toggleListening.display : ""))
             .accessibilityIdentifier("overlay-toggle-listening")
             .onboardingHighlight((onboarding.visibleTip == .start && !onboarding.state.prefersTyping) || onboarding.visibleTip == .window)
     }

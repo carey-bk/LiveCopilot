@@ -110,6 +110,7 @@ def main():
         source,
         repo / 'StealthApp/build/Build/Products/Debug/LiveCopilot.app',
         repo / 'StealthApp/build/Build/Products/Release/LiveCopilot.app',
+        repo / 'StealthApp/build/DerivedData.noindex/Build/Products/Release/LiveCopilot.app',
         *repo.joinpath('dist').glob('LiveCopilot*.app'),
         *Path(tempfile.gettempdir()).glob('LiveCopilot-*.app'),
         *Path('/tmp').glob('LiveCopilot-*.app'),

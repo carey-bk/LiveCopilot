@@ -414,8 +414,10 @@ final class LayaCoordinatorTests: XCTestCase {
         window.setCaptureExcluded(false)
         window.orderFrontRegardless()
         defer { window.close(); panel = nil }
-        let root = URL(fileURLWithPath: "/tmp/overlay-content-fit-qa")
+        let saveSnapshots = ProcessInfo.processInfo.environment["LIVECOPILOT_SAVE_QA_SNAPSHOTS"] == "1"
+        let root = saveSnapshots ? URL(fileURLWithPath: "/tmp/overlay-content-fit-qa") : FileManager.default.temporaryDirectory.appendingPathComponent("overlay-content-fit-qa-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { if !saveSnapshots { try? FileManager.default.removeItem(at: root) } }
         func snapshot(_ name: String) throws {
             let host = try XCTUnwrap(window.contentView)
             host.layoutSubtreeIfNeeded()
@@ -454,9 +456,11 @@ final class LayaCoordinatorTests: XCTestCase {
         reasoning.finishHeld(); await app.shutdown()
     }
     @MainActor func testRenderProtectedAnswer() async throws {
-        let output = ProcessInfo.processInfo.environment["JEV_QA_OUTPUT"] ?? "/tmp/jev-answer-qa"
-        let root = URL(fileURLWithPath: output)
+        let explicitOutput = ProcessInfo.processInfo.environment["JEV_QA_OUTPUT"]
+        let saveSnapshots = explicitOutput != nil || ProcessInfo.processInfo.environment["LIVECOPILOT_SAVE_QA_SNAPSHOTS"] == "1"
+        let root = saveSnapshots ? URL(fileURLWithPath: explicitOutput ?? "/tmp/jev-answer-qa") : FileManager.default.temporaryDirectory.appendingPathComponent("jev-answer-qa-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { if !saveSnapshots { try? FileManager.default.removeItem(at: root) } }
         let reasoning = CountingLayaReasoning()
         reasoning.answerText = "建议回答\n我会结合关键词匹配与语义检索，提高专业术语问题的召回效果。\nI combine keyword matching with semantic retrieval to improve recall for technical questions.\n\n证据与说明\n这是用于界面验证的合成回答，不代表实际模型输出。"
         let app = make(reasoning); await app.start()
@@ -571,8 +575,10 @@ final class LayaCoordinatorTests: XCTestCase {
         XCTAssertTrue(LayaTriggerDecision.evaluate(score: 0.78, threshold: 0.75).shouldTrigger)
     }
     @MainActor func testRenderCompactJevSettingsPreservesExistingThreshold() async throws {
-        let root = URL(fileURLWithPath: "/tmp/jev-settings-qa")
+        let saveSnapshots = ProcessInfo.processInfo.environment["LIVECOPILOT_SAVE_QA_SNAPSHOTS"] == "1"
+        let root = saveSnapshots ? URL(fileURLWithPath: "/tmp/jev-settings-qa") : FileManager.default.temporaryDirectory.appendingPathComponent("jev-settings-qa-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { if !saveSnapshots { try? FileManager.default.removeItem(at: root) } }
         let app = make(CountingLayaReasoning())
         app.settings.layaThreshold = 0.83
         for language in [AppLanguage.simplifiedChinese, .english] {
@@ -593,8 +599,10 @@ final class LayaCoordinatorTests: XCTestCase {
         await app.shutdown()
     }
     @MainActor func testRenderSettingsPages() async throws {
-        let root = URL(fileURLWithPath: "/tmp/jev-answer-qa")
+        let saveSnapshots = ProcessInfo.processInfo.environment["LIVECOPILOT_SAVE_QA_SNAPSHOTS"] == "1"
+        let root = saveSnapshots ? URL(fileURLWithPath: "/tmp/jev-answer-qa") : FileManager.default.temporaryDirectory.appendingPathComponent("jev-settings-pages-qa-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { if !saveSnapshots { try? FileManager.default.removeItem(at: root) } }
         let app = make(CountingLayaReasoning()); app.settings.language = .simplifiedChinese
         for (name, page, role) in [("general", SettingsPage.general, 0), ("history", .history, 0), ("analysis", .services, 3), ("jev", .services, 1)] {
             let host = NSHostingView(rootView: SettingsView(coordinator: app, initialPage: page, initialServiceRole: role))
@@ -789,6 +797,59 @@ final class LayaCoordinatorTests: XCTestCase {
         XCTAssertEqual(store.lines.count, 2)
         XCTAssertFalse(TranscriptStore.settles("好的", into: "好吧我想想"))
         XCTAssertTrue(TranscriptStore.settles("好的", into: "好的，我来介绍"))
+    }
+
+    /// Apple may finalize only the beginning of a long saved preview, then the rest in a later
+    /// final. Both settle on the preserved line; the sentence never appears twice.
+    @MainActor func testSegmentedOwnFinalsSettleOnePreservedLine() {
+        let preview = "我之前负责推荐系统的召回和排序，主要看点击率和转化率"
+        let store = TranscriptStore()
+        store.preserveOwnPreview(preview)
+        store.commit("那线上指标怎么定？", speaker: .them)
+        store.ingest(.init(id: "seg-1", speaker: .you, text: "我之前负责推荐系统的", startMS: 0, endMS: 1200, receivedAt: Date()))
+        XCTAssertEqual(store.lines.filter { $0.speaker == .you }.map(\.content), [preview], "first part shown with the pending rest")
+        store.ingest(.init(id: "seg-2", speaker: .you, text: "召回和排序，主要看点击率和转化率。", startMS: 1300, endMS: 4000, receivedAt: Date()))
+        XCTAssertEqual(store.lines.filter { $0.speaker == .you }.map(\.content), ["我之前负责推荐系统的召回和排序，主要看点击率和转化率。"])
+        XCTAssertEqual(store.lines.count, 2)
+
+        // English keeps the space between the settled parts.
+        let english = TranscriptStore()
+        english.preserveOwnPreview("I worked on the ranking model and we tracked click through rate")
+        english.ingest(.init(id: "en-1", speaker: .you, text: "I worked on the ranking model", startMS: 0, endMS: 1500, receivedAt: Date()))
+        english.ingest(.init(id: "en-2", speaker: .you, text: "and we tracked click-through rate.", startMS: 1600, endMS: 3500, receivedAt: Date()))
+        XCTAssertEqual(english.lines.map(\.content), ["I worked on the ranking model and we tracked click-through rate."])
+
+        // A rest the recognizer settled differently is dropped, not shown beside the new final.
+        // A far-end line was committed in between: the rewritten rest still lands on the original line.
+        let revised = TranscriptStore()
+        revised.preserveOwnPreview("我觉得这个方案的风险主要在数据迁移")
+        revised.commit("那成本呢？", speaker: .them)
+        revised.ingest(.init(id: "rv-1", speaker: .you, text: "我觉得这个方案的", startMS: 0, endMS: 1000, receivedAt: Date()))
+        revised.ingest(.init(id: "rv-2", speaker: .you, text: "成本可以接受。", startMS: 1100, endMS: 2500, receivedAt: Date()))
+        XCTAssertEqual(revised.lines.map(\.content), ["我觉得这个方案的成本可以接受。", "那成本呢？"])
+        // A later, unrelated final after a long gap starts its own line and drops the stale rest.
+        let later = TranscriptStore()
+        later.preserveOwnPreview("我觉得这个方案的风险主要在数据迁移")
+        later.commit("那成本呢？", speaker: .them)
+        later.ingest(.init(id: "lt-1", speaker: .you, text: "我觉得这个方案的", startMS: 0, endMS: 1000, receivedAt: Date()))
+        later.ingest(.init(id: "lt-2", speaker: .you, text: "成本可以接受。", startMS: 5000, endMS: 6500, receivedAt: Date()))
+        XCTAssertEqual(later.lines.map(\.content), ["我觉得这个方案的", "那成本呢？", "成本可以接受。"])
+        // A second saved preview that does not settle the rest also drops it.
+        let resaved = TranscriptStore()
+        resaved.preserveOwnPreview("我觉得这个方案的风险主要在数据迁移")
+        resaved.ingest(.init(id: "rs-1", speaker: .you, text: "我觉得这个方案的", startMS: 0, endMS: 1000, receivedAt: Date()))
+        resaved.commit("还有吗？", speaker: .them)
+        resaved.preserveOwnPreview("另外团队人手也不够")
+        XCTAssertEqual(resaved.lines.map(\.content), ["我觉得这个方案的", "还有吗？", "另外团队人手也不够"])
+        // After 12 s the rest is no longer awaited: the next final starts fresh and the rest is dropped.
+        let expired = TranscriptStore()
+        let start = Date()
+        expired.preserveOwnPreview("我觉得这个方案的风险主要在数据迁移", at: start)
+        expired.ingest(.init(id: "ex-1", speaker: .you, text: "我觉得这个方案的", startMS: 0, endMS: 1000, receivedAt: start))
+        expired.commit("嗯。", speaker: .them)
+        expired.ingest(.init(id: "ex-2", speaker: .you, text: "风险主要在数据迁移。", startMS: 1100, endMS: 2500, receivedAt: start.addingTimeInterval(13)))
+        XCTAssertEqual(expired.lines.map(\.content), ["我觉得这个方案的", "嗯。", "风险主要在数据迁移。"])
+        XCTAssertNil(TranscriptStore.remainder(of: "我之前负责推荐系统", after: "另外一个问题"))
     }
 
     @MainActor func testMixedQuestionAndReplyInOneFinalKeepsOnlyReply() async {

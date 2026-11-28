@@ -69,6 +69,33 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(store.sessions.isEmpty); XCTAssertTrue(SessionStore(root: root).sessions.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(record.id.uuidString + ".txt").path))
     }
+    @MainActor func testDeleteDuringAsyncSaveSnapshotConfirmedDoesNotResurrectOrLeaveFile() async throws {
+        let root = try directory(), store = SessionStore(root: root, asyncIO: true), at = Date()
+        let id = UUID()
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        store.testDraftWriter = { record, url in
+            entered.signal()
+            proceed.wait()
+            try Data(record.plainText.utf8).write(to: url, options: .atomic)
+        }
+        let saveTask = Task { @MainActor in
+            await store.saveSnapshotConfirmed(id: id, lines: [], startedAt: at, answers: [answer(at)])
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async {
+                entered.wait()
+                cont.resume()
+            }
+        }
+        store.delete(SessionRecord(id: id, startedAt: at, endedAt: at, lines: []))
+        proceed.signal()
+        let result = await saveTask.value
+        await store.flush(timeout: 2)
+        XCTAssertNil(result, "Saving a session deleted in flight must return nil")
+        XCTAssertTrue(store.sessions.isEmpty, "Deleted session must not be resurrected in memory")
+        XCTAssertTrue(SessionStore(root: root).sessions.isEmpty, "Deleted session must not remain on disk")
+    }
     @MainActor func testManualRenamePersistsAndRejectsInvalidTitles() throws {
         let root = try directory(), store = SessionStore(root: root), at = Date(timeIntervalSince1970: 1_790_000_000)
         let record = try XCTUnwrap(store.saveSnapshot(lines: [], startedAt: at, answers: [answer(at)]))
@@ -98,6 +125,22 @@ final class HistoryTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 1)
         XCTAssertNil(SessionNaming.clean("  ")); XCTAssertNil(SessionNaming.clean(String(repeating: "a", count: 81)))
     }
+    /// Session titles use the lightest thinking level the model offers, whatever the answer uses,
+    /// and the title cap leaves room for models that cannot turn thinking off.
+    func testNamingUsesLightweightThinkingAndRoomyTitleCap() throws {
+        var settings = AppSettings()
+        settings.reasoningService = .deepSeek; settings.deepSeekModel = "deepseek-flash"; settings.analysisThinking = .max
+        XCTAssertEqual(AppCoordinator.lightweightThinking(settings).analysisThinking, .disabled)
+        settings.reasoningService = .separateOpenAI; settings.reasoningModel = "gpt-6.1-sol"; settings.analysisThinking = .xhigh
+        XCTAssertEqual(AppCoordinator.lightweightThinking(settings).analysisThinking, .low, "no off switch: lowest level")
+        XCTAssertEqual(AppCoordinator.lightweightThinking(settings).reasoningModel, "gpt-6.1-sol", "only thinking changes")
+        var request = AnswerRequest(query: RetrievalQuery(question: "t", semantic: "t", lexical: "t"), conversation: "", scenario: .interview, sources: [])
+        request.sessionTitleInput = "excerpt"
+        let urlRequest = try OpenAIReasoningProvider(key: "test", model: "gpt-6.1-sol").httpRequest(request)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(urlRequest.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["max_output_tokens"] as? Int, 1024)
+    }
+
     @MainActor func testNamingKeepsPairedAnswersAndEvidenceWithoutChangingHistory() throws {
         let at = Date()
         var record = SessionRecord(startedAt: at, endedAt: at, lines: [])

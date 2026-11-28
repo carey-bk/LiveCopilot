@@ -10,8 +10,13 @@ struct HotkeyCombo: Codable, Equatable {
     /// Carbon modifier mask (`optionKey`, `cmdKey`, `controlKey`, `shiftKey`).
     let modifiers: UInt32
 
+    /// Sentinel representing an unassigned shortcut (e.g. when a newly introduced default conflicts with an existing binding).
+    static let unassigned = HotkeyCombo(keyCode: UInt32.max, modifiers: 0)
+    var isAssigned: Bool { keyCode != UInt32.max }
+
     /// Human-readable glyphs, e.g. "⌥Space", "⌃⇧R".
     var display: String {
+        guard isAssigned else { return "—" }
         var s = ""
         if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
         if modifiers & UInt32(optionKey)  != 0 { s += "⌥" }
@@ -96,10 +101,10 @@ final class HotkeyStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        toggleOverlay = defaults.data(forKey: Self.overlayStorageKey)
+        let overlay = defaults.data(forKey: Self.overlayStorageKey)
             .flatMap { try? JSONDecoder().decode(HotkeyCombo.self, from: $0) } ?? Self.defaultToggleOverlay
-        toggleListening = defaults.data(forKey: Self.listeningStorageKey)
-            .flatMap { try? JSONDecoder().decode(HotkeyCombo.self, from: $0) } ?? Self.defaultToggleListening
+        toggleOverlay = overlay
+        let loadedCombos: [SuggestionMode: HotkeyCombo]
         if let data = defaults.data(forKey: Self.storageKey),
            let decoded = try? JSONDecoder().decode([String: HotkeyCombo].self, from: data) {
             var map: [SuggestionMode: HotkeyCombo] = [:]
@@ -107,9 +112,17 @@ final class HotkeyStore: ObservableObject {
                 if let mode = SuggestionMode(rawValue: key) { map[mode] = value }
             }
             // Backfill any missing modes from defaults.
-            combos = Self.defaultCombos.merging(map) { _, persisted in persisted }
+            loadedCombos = Self.defaultCombos.merging(map) { _, persisted in persisted }
         } else {
-            combos = Self.defaultCombos
+            loadedCombos = Self.defaultCombos
+        }
+        combos = loadedCombos
+        if let persistedListening = defaults.data(forKey: Self.listeningStorageKey)
+            .flatMap({ try? JSONDecoder().decode(HotkeyCombo.self, from: $0) }) {
+            toggleListening = persistedListening
+        } else {
+            let conflicts = Self.defaultToggleListening == overlay || loadedCombos.values.contains(Self.defaultToggleListening)
+            toggleListening = conflicts ? .unassigned : Self.defaultToggleListening
         }
     }
 

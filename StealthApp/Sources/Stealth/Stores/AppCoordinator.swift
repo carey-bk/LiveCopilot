@@ -17,9 +17,7 @@ final class AppCoordinator: ObservableObject {
         }
         do {
             let credentialReference = try? settings.analysisCredentialReference()
-            var translationSettings = settings
-            let modes = AnalysisModelCatalog.models(for: settings.reasoningService).first { $0.id == settings.analysisModel }?.modes ?? []
-            translationSettings.analysisThinking = modes.contains(.disabled) ? .disabled : (modes.contains(.low) ? .low : .modelDefault)
+            let translationSettings = Self.lightweightThinking(settings)
             let provider: any ReasoningProvider
             if let testTranslationProviderFactory {
                 provider = try testTranslationProviderFactory(cachedKey, cachedAnalysisKey)
@@ -165,7 +163,7 @@ final class AppCoordinator: ObservableObject {
         gate.onTrace = { trace, stage in DebugLog.log(trace.logLine(stage)) }
         return gate
     }()
-    let appleSpeech = AppleSpeechManager()
+    let appleSpeech: AppleSpeechManager
     private var localEmbedding: LocalEmbeddingProvider?
     private var retrievalPreparationTask: Task<Void, Never>?
     @Published private(set) var isPreparingRetrieval = false
@@ -442,10 +440,11 @@ final class AppCoordinator: ObservableObject {
         self.mockReasoning = mock ? mockReasoning : nil
         self.mockEmbedding = mock ? mockEmbedding : nil
         self.emitMockConversation = emitMockConversation
-        localModels = LocalModelManager(root: AppPaths.modelsDirectory(mock: mock))
-        laya = LayaRuntimeManager(root: layaRoot ?? AppPaths.dataDirectory(mock: mock).appendingPathComponent("Laya", isDirectory: true))
         let preview = AppPaths.isOnboardingPreview
         settingsDefaults = mock ? (mockDefaults ?? UserDefaults(suiteName: preview ? "com.livecopilot.onboarding-preview.preferences" : "com.livecopilot.mock")!) : .standard
+        localModels = LocalModelManager(root: AppPaths.modelsDirectory(mock: mock), defaults: settingsDefaults)
+        laya = LayaRuntimeManager(root: layaRoot ?? AppPaths.dataDirectory(mock: mock).appendingPathComponent("Laya", isDirectory: true), defaults: settingsDefaults)
+        appleSpeech = AppleSpeechManager(defaults: settingsDefaults)
         onboarding = OnboardingStore(defaults: settingsDefaults, dataDirectory: AppPaths.dataDirectory(mock: mock))
         hotkeys = HotkeyStore(defaults: settingsDefaults)
         settings = AppSettings.load(defaults: settingsDefaults)
@@ -735,7 +734,7 @@ final class AppCoordinator: ObservableObject {
     @discardableResult func resetListeningHotkey() -> Bool { updateListeningHotkey(HotkeyStore.defaultToggleListening) }
     /// The global listening shortcut. Ignored while audio is still starting or stopping.
     func toggleListeningFromShortcut() {
-        guard !isTransitioning, !isShuttingDown else { return }
+        guard !isTransitioning, !isShuttingDown, !onboarding.isPresentingGuide else { return }
         Task { await toggle() }
     }
     @discardableResult func refreshKeyState(interactive: Bool = false) -> Task<Void, Never>? {
@@ -1597,6 +1596,7 @@ final class AppCoordinator: ObservableObject {
         let layaTask = Task<Void, Never> { @MainActor [weak self] in if let self { await self.laya.shutdown() } }
         _ = await awaitBounded(layaTask, seconds: subsystemLimit)
         await sessions.flush(timeout: subsystemLimit)
+        await knowledge?.close()
         if !isMock { CaptureDiagnostics.record(.shutdownStage, details: .init(lifecyclePhase: .complete, timedOut: false)) }
     }
     func stop(force: Bool = false) async {
@@ -1790,12 +1790,21 @@ final class AppCoordinator: ObservableObject {
               !record.namingInput.isEmpty else { return }
         nameSession(record)
     }
+    /// Short utility requests (translation, session titles) do not need the answer's thinking
+    /// level: turn it off where the model allows, else use its lowest level.
+    nonisolated static func lightweightThinking(_ settings: AppSettings) -> AppSettings {
+        var copy = settings
+        let modes = AnalysisModelCatalog.models(for: settings.reasoningService).first { $0.id == settings.analysisModel }?.modes ?? []
+        copy.analysisThinking = modes.contains(.disabled) ? .disabled : (modes.contains(.low) ? .low : .modelDefault)
+        return copy
+    }
     private func nameSession(_ record: SessionRecord) {
         guard namingTasks[record.id] == nil else { return }
         guard sessions.update(record.id, change: { $0.namingState = "pending" }) else { return }
         let generation = UUID()
         namingGenerations[record.id] = generation
-        let settings = settings, liveKey = cachedKey, analysisKey = cachedAnalysisKey
+        // A title needs no deliberation; hidden thinking would also eat the title's token cap.
+        let settings = Self.lightweightThinking(settings), liveKey = cachedKey, analysisKey = cachedAnalysisKey
         namingTasks[record.id] = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -2189,8 +2198,11 @@ final class AppCoordinator: ObservableObject {
     }
     /// Completed suggested answers (reply mode) before `id`, oldest first, at most three. A completed
     /// answer that was later merged still counts: it was shown, and may already have been said.
+    /// Only the current session's answers: after Stop the overlay keeps the archived round's
+    /// answers on screen, but a new round must not send them as context.
     private func completedReplies(excluding id: UUID) -> [AnswerRecord] {
-        answers.filter { $0.id != id && $0.store.mode == .reply && $0.store.state == .completed && !$0.store.text.isEmpty }
+        answers.filter { $0.id != id && sessionAnswerIDs.contains($0.id) && $0.store.mode == .reply
+            && $0.store.state == .completed && !$0.store.text.isEmpty }
             .sorted { $0.createdAt < $1.createdAt }
             .suffix(3).map { $0 }
     }

@@ -96,10 +96,12 @@ final class HotkeyManager {
             modifiers: store.toggleOverlay.modifiers,
             action: onToggleOverlay)
         // Listening is independent of which conversation tools are enabled, too.
-        add(id: ID.toggleListening,
-            keyCode: store.toggleListening.keyCode,
-            modifiers: store.toggleListening.modifiers,
-            action: onToggleListening)
+        if store.toggleListening.isAssigned {
+            add(id: ID.toggleListening,
+                keyCode: store.toggleListening.keyCode,
+                modifiers: store.toggleListening.modifiers,
+                action: onToggleListening)
+        }
         // App-targeted key events can reach a focused nonactivating panel without
         // passing through Carbon's system dispatcher. Consume matching shortcuts
         // here so Option+Space does not insert a nonbreaking space into the query.
@@ -113,7 +115,7 @@ final class HotkeyManager {
         guard let store, event.type == .keyDown else { return false }
         let combo = HotkeyCombo(keyCode: UInt32(event.keyCode), modifiers: HotkeyCombo.carbonModifiers(from: event.modifierFlags))
         let matchedID = combo == store.toggleOverlay ? ID.toggleOverlay
-            : combo == store.toggleListening ? ID.toggleListening
+            : (store.toggleListening.isAssigned && combo == store.toggleListening) ? ID.toggleListening
             : enabledModes.first(where: { store.combo(for: $0) == combo }).map { id(for: $0) }
         guard let matchedID, let action = handlers[matchedID] else { return false }
         if !event.isARepeat { action() }

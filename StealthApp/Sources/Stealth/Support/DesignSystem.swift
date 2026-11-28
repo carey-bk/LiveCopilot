@@ -690,12 +690,18 @@ private struct OverlayScrollerProbe: NSViewRepresentable {
         }
         func apply() {
             guard let scrollView = enclosingScrollView else { return }
+            var changed = false
             if scrollView.scrollerStyle != .overlay {
                 scrollView.scrollerStyle = .overlay
                 scrollView.autohidesScrollers = true
+                changed = true
             }
             let size: NSControl.ControlSize = slim ? .mini : .regular
-            if let scroller = scrollView.verticalScroller, scroller.controlSize != size { scroller.controlSize = size }
+            if let scroller = scrollView.verticalScroller, scroller.controlSize != size {
+                scroller.controlSize = size
+                changed = true
+            }
+            if changed { scrollView.tile() }
         }
         deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
     }

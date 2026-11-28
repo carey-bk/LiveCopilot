@@ -17,7 +17,7 @@ enum DiagnosticBundle {
     }
     static func belongsToApp(_ object: [String: Any]) -> Bool {
         guard let name = object["procName"] as? String else { return false }
-        if ["LiveCopilot", "LiveCopilot Dev", "livecopilot-inference"].contains(name) { return true }
+        if ["LiveCopilot", "LiveCopilot Dev", "livecopilot-inference", "livecopilot-laya"].contains(name) { return true }
         // A Python crash is included only if its executable belongs to our private Laya runtime.
         if ["Python", "python", "python3"].contains(name), let path = object["procPath"] as? String {
             let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/LiveCopilot/Laya").path + "/"
@@ -36,7 +36,7 @@ enum DiagnosticBundle {
                 guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else { unavailable += 1; continue }
                 for file in files where file.pathExtension == "ips" {
                     let name = file.lastPathComponent
-                    guard ["LiveCopilot", "livecopilot-inference", "Python", "python"].contains(where: name.hasPrefix) else { continue }
+                    guard ["LiveCopilot", "livecopilot-inference", "livecopilot-laya", "Python", "python"].contains(where: name.hasPrefix) else { continue }
                     guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
                           values.isSymbolicLink != true, let size = values.fileSize, size <= 10_000_000 else { skipped += 1; continue }
                     candidates.append((file, values.contentModificationDate ?? .distantPast))
@@ -78,7 +78,7 @@ enum DiagnosticBundle {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("Process:") || trimmed.hasPrefix("Command:") else { return false }
             let value = trimmed.drop(while: { $0 != ":" }).dropFirst().trimmingCharacters(in: .whitespaces)
-            return ["LiveCopilot", "LiveCopilot Dev", "livecopilot-inference"].contains { value == $0 || value.hasPrefix($0 + " ") }
+            return ["LiveCopilot", "LiveCopilot Dev", "livecopilot-inference", "livecopilot-laya"].contains { value == $0 || value.hasPrefix($0 + " ") }
         }
     }
 
@@ -93,7 +93,7 @@ enum DiagnosticBundle {
             for folder in [root, root.appendingPathComponent("Retired")] {
                 guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else { continue }
                 for file in files where reportExtensions.contains(file.pathExtension) {
-                    guard ["LiveCopilot", "livecopilot-inference"].contains(where: file.lastPathComponent.hasPrefix),
+                    guard ["LiveCopilot", "livecopilot-inference", "livecopilot-laya"].contains(where: file.lastPathComponent.hasPrefix),
                           let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
                           values.isSymbolicLink != true, let size = values.fileSize, size <= 10_000_000,
                           let modified = values.contentModificationDate, abs(modified.timeIntervalSince(date)) <= window else { continue }

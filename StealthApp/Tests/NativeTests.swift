@@ -496,6 +496,7 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(retained.key, "deepseek-fixture")
     }
     func testSilentNativeKeychainReadRestoresInteractionPolicy() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVECOPILOT_TEST_SYSTEM_KEYCHAIN"] == "1", "Set LIVECOPILOT_TEST_SYSTEM_KEYCHAIN=1 to run system Keychain tests.")
         let service = "LiveCopilot-Silent-Test-" + UUID().uuidString
         defer { try? KeychainStore.clear(service: service, account: "fixture") }
         try KeychainStore.save("not-a-real-api-key", service: service, account: "fixture")
@@ -1072,6 +1073,7 @@ final class NativeTests: XCTestCase {
         XCTAssertEqual(grown.size, NSSize(width: 560, height: 700))
     }
     func testKeychainRoundTripInIsolatedItem() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVECOPILOT_TEST_SYSTEM_KEYCHAIN"] == "1", "Set LIVECOPILOT_TEST_SYSTEM_KEYCHAIN=1 to run system Keychain tests.")
         let service = "LiveCopilot-Test-" + UUID().uuidString
         defer { try? KeychainStore.clear(service: service, account: "test") }
         try KeychainStore.save("non-secret-fixture", service: service, account: "test")
@@ -1108,6 +1110,7 @@ final class NativeTests: XCTestCase {
         await task.value
     }
     func testSeparateCredentialDeletionPreservesLiveCredential() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVECOPILOT_TEST_SYSTEM_KEYCHAIN"] == "1", "Set LIVECOPILOT_TEST_SYSTEM_KEYCHAIN=1 to run system Keychain tests.")
         let service = "LiveCopilot-Test-Isolation-" + UUID().uuidString
         defer {
             try? KeychainStore.clear(service: service, account: "live")
@@ -2665,5 +2668,170 @@ final class UpdateSourceTests: XCTestCase {
         let reachable = await UpdateSource.reachable(URL(string: "http://127.0.0.1:9/appcast.xml")!, timeout: 2)
         XCTAssertFalse(reachable)
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
+}
+
+final class P2RegressionTests: XCTestCase {
+    // P2-18: Unknown enum rawValues must fall back per-field instead of resetting all settings.
+    func testAppSettingsUnknownEnumFallsBackWithoutResettingOtherSettings() throws {
+        let json = """
+        {
+            "reasoningService": "futureProvider",
+            "background": "hologram",
+            "language": "klingon",
+            "retrievalCount": 7,
+            "overlayAutoHeight": false,
+            "compatibleModel": "custom-model-v2"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        let defaults = AppSettings()
+        XCTAssertEqual(decoded.reasoningService, defaults.reasoningService)
+        XCTAssertEqual(decoded.background, defaults.background)
+        XCTAssertEqual(decoded.language, defaults.language)
+        XCTAssertEqual(decoded.retrievalCount, 7)
+        XCTAssertFalse(decoded.overlayAutoHeight)
+        XCTAssertEqual(decoded.compatibleModel, "custom-model-v2")
+    }
+
+    // P1-11: DiagnosticReport.serviceSettings uses analysisModel, gates compatible host, and redacts suspicious model names.
+    func testDiagnosticServiceSettingsUsesAnalysisModelGatesCompatibleHostAndRedactsInvalidModel() {
+        var settings = AppSettings()
+        settings.reasoningService = .qwen
+        settings.qwenConnection.model = "qwen3.5-plus"
+        settings.compatibleBaseURL = "https://private-gateway.example.internal/v1"
+        let qwenSummary = DiagnosticReport.serviceSettings(settings, hasLiveKey: false, hasAnalysisKey: true)
+        XCTAssertTrue(qwenSummary.contains("model qwen3.5-plus"), "Qwen must report its analysisModel, got:\n\(qwenSummary)")
+        XCTAssertFalse(qwenSummary.contains("private-gateway.example.internal"), "Non-compatible service must not emit compatible endpoint host")
+
+        settings.reasoningService = .compatible
+        settings.compatibleModel = "sk-1234567890secretkey"
+        let compatSummary = DiagnosticReport.serviceSettings(settings, hasLiveKey: false, hasAnalysisKey: true)
+        XCTAssertTrue(compatSummary.contains("private-gateway.example.internal"))
+        XCTAssertFalse(compatSummary.contains("sk-1234567890secretkey"))
+        XCTAssertTrue(compatSummary.contains("model <redacted>"))
+
+        settings.compatibleModel = "has spaces or newline\nsecret"
+        let badCharsSummary = DiagnosticReport.serviceSettings(settings, hasLiveKey: false, hasAnalysisKey: true)
+        XCTAssertTrue(badCharsSummary.contains("model <redacted>"))
+    }
+
+    // P2-6: Diagnostics allowlist includes livecopilot-laya across all 5 filters.
+    func testDiagnosticsAllowlistIncludesLivecopilotLaya() throws {
+        let ipsObject: [String: Any] = ["procName": "livecopilot-laya", "exception": ["type": "EXC_BAD_ACCESS"]]
+        XCTAssertTrue(DiagnosticBundle.belongsToApp(ipsObject))
+        let summary = DiagnosticReport.crashSummary(ipsObject)
+        XCTAssertNotNil(summary)
+        XCTAssertTrue(summary?.contains("Process: livecopilot-laya") == true)
+
+        let hangData = Data("Process: livecopilot-laya [1234]\nDate/Time: 2026-01-01\n".utf8)
+        XCTAssertTrue(DiagnosticBundle.textReportBelongsToApp(hangData))
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("diag-laya-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ipsData = try JSONSerialization.data(withJSONObject: ipsObject)
+        try ipsData.write(to: root.appendingPathComponent("livecopilot-laya-2026-01-01.ips"))
+        try hangData.write(to: root.appendingPathComponent("livecopilot-laya-2026-01-01.hang"))
+
+        let scan = DiagnosticBundle.scan(roots: [root])
+        XCTAssertEqual(scan.crashes.count, 1)
+        let reports = DiagnosticBundle.systemReports(near: Date(), roots: [root])
+        XCTAssertEqual(reports.count, 2)
+    }
+
+    // P1-9: Global shortcuts must not trigger during onboarding, default ⌃⌥L must not conflict on upgrade, and conflict message must be localized.
+    @MainActor func testOnboardingBlocksListeningShortcutAndConflictPreventsBackfill() async throws {
+        let suite = "LiveCopilot-P1-9-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Existing user bound toggleOverlay to ⌃⌥L before toggleListening existed.
+        let encoded = try JSONEncoder().encode(HotkeyStore.defaultToggleListening)
+        defaults.set(encoded, forKey: "overlayHotkey.v1")
+        let store = HotkeyStore(defaults: defaults)
+        XCTAssertNotEqual(store.toggleListening, HotkeyStore.defaultToggleListening,
+                          "Default ⌃⌥L must not be backfilled when it conflicts with an existing shortcut")
+
+        // Localization for HotkeyManager error string.
+        let errorKey = "A global shortcut is already in use or unavailable. Choose another in Settings → Shortcuts."
+        XCTAssertNotEqual(L10n.text(errorKey, language: .simplifiedChinese), errorKey)
+
+        // Onboarding guide blocks toggleListeningFromShortcut.
+        let app = AppCoordinator(mock: true, emitMockConversation: false, mockDefaults: defaults)
+        app.onboarding.isPresentingGuide = true
+        app.toggleListeningFromShortcut()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertFalse(app.isRunning, "toggleListeningFromShortcut must be ignored while onboarding guide is open")
+        await app.shutdown()
+    }
+
+    // P1-18: Top-left resize corner must not swallow the inner Logo drag area.
+    @MainActor func testTopLeftCornerAllowsHeaderDragOverLogo() {
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 320))
+        let dragView = OverlayHeaderDragView(frame: NSRect(x: 14, y: 320 - 36, width: 140, height: 22))
+        content.addSubview(dragView)
+        let resizeView = OverlayResizeView(content: content)
+        resizeView.frame = NSRect(x: 0, y: 0, width: 420, height: 320)
+        resizeView.layoutSubtreeIfNeeded()
+
+        // Outer 12pt corner still resizes.
+        XCTAssertTrue(resizeView.hitTest(NSPoint(x: 4, y: 316)) === resizeView)
+        // Inner 14..28pt zone over the Logo drag view must reach OverlayHeaderDragView.
+        XCTAssertTrue(resizeView.hitTest(NSPoint(x: 20, y: 300)) === dragView,
+                      "Logo drag region inside top-left corner must not be swallowed by OverlayResizeView")
+    }
+
+    // P2-2: Right-edge scroller must only intercept hits on its knob, leaving the rest of the right edge for resizing.
+    @MainActor func testRightEdgeScrollerOnlyInterceptsKnobAndLeavesRestForResize() throws {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 320))
+        scrollView.hasVerticalScroller = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 1600))
+        let resizeView = OverlayResizeView(content: scrollView)
+        resizeView.frame = NSRect(x: 0, y: 0, width: 420, height: 320)
+        resizeView.layoutSubtreeIfNeeded()
+        scrollView.tile()
+
+        let scroller = try XCTUnwrap(scrollView.verticalScroller)
+        scroller.isHidden = false
+        let knobInRoot = scroller.convert(scroller.rect(for: .knob), to: resizeView)
+        XCTAssertFalse(knobInRoot.isEmpty)
+
+        // Point inside the knob along the right edge hits the scroller.
+        let onKnob = NSPoint(x: resizeView.bounds.maxX - 4, y: knobInRoot.midY)
+        XCTAssertTrue(resizeView.hitTest(onKnob) === scroller, "Right edge over knob must hit scroller")
+
+        // Point on the right edge clearly outside the knob (e.g. near the opposite end, inside [corner, height-corner]) must resize.
+        let offKnobY: CGFloat = knobInRoot.midY > 160 ? 50 : 270
+        XCTAssertFalse(knobInRoot.contains(NSPoint(x: knobInRoot.midX, y: offKnobY)))
+        let offKnob = NSPoint(x: resizeView.bounds.maxX - 4, y: offKnobY)
+        XCTAssertTrue(resizeView.hitTest(offKnob) === resizeView,
+                      "Right edge outside scroller knob must belong to OverlayResizeView")
+    }
+
+    // P2-17: KeyRecorder requires at least one of ⌃, ⌥, or ⌘ for all shortcuts, including F1–F12.
+    func testKeyRecorderShortcutValidation() {
+        XCTAssertFalse(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: []))
+        XCTAssertFalse(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.shift]))
+        XCTAssertTrue(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command]))
+        XCTAssertTrue(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_ANSI_A), modifiers: [.option, .shift]))
+        XCTAssertTrue(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_ANSI_L), modifiers: [.control, .option]))
+        XCTAssertFalse(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_F5), modifiers: []))
+        XCTAssertFalse(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_F12), modifiers: []))
+        XCTAssertFalse(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_F12), modifiers: [.shift]))
+        XCTAssertTrue(RecorderButton.isValidShortcut(keyCode: UInt16(kVK_F5), modifiers: [.option]))
+    }
+
+    // P2-22: DebugLog creates new log files with 0o600 permissions.
+    func testDebugLogCreatesFileWithOwnerOnlyPermissions() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("debuglog-perm-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("test.log")
+        DebugLog.append(Data("synthetic log line\n".utf8), to: file)
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(perms, 0o600)
     }
 }

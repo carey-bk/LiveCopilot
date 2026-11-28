@@ -40,7 +40,7 @@ private struct LiveCopilotMenuBar: Scene {
             HStack(spacing: 3) {
                 Image(systemName: coordinator.isRunning ? "waveform" : "waveform.slash")
                 if updates.hasUpdate { Image(systemName: "circle.fill").symbolRenderingMode(.palette).font(.system(size: 6)).foregroundStyle(LC.accent) }
-            }.accessibilityLabel(updates.hasUpdate ? "LiveCopilot，有可用更新" : "LiveCopilot")
+            }.accessibilityLabel(updates.hasUpdate ? ServiceGuide.text("LiveCopilot, update available", "LiveCopilot，有可用更新", coordinator.settings.language) : "LiveCopilot")
         }
         .commands {
             CommandGroup(replacing: .appInfo) {
@@ -67,7 +67,7 @@ private struct MenuContent: View {
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, coordinator.settings.language) }
     /// One status line: listening state, and Jev Mode readiness when it applies.
     private var stateLine: String {
-        var parts = [coordinator.isTransitioning ? b("Starting…", "正在启动…")
+        var parts = [coordinator.isTransitioning ? (coordinator.isRunning ? b("Stopping…", "正在停止…") : b("Starting…", "正在启动…"))
                      : coordinator.isRunning ? b("● Listening", "● 正在监听") : b("○ Not listening", "○ 未在监听")]
         if coordinator.settings.automaticSuggestions && coordinator.settings.listeningService.isLocal {
             parts.append("Jev Mode " + (coordinator.laya.displayState == .ready ? b("ready", "已就绪") : b("not ready", "未就绪")))
@@ -84,7 +84,7 @@ private struct MenuContent: View {
         Button {
             Task { await coordinator.toggle() }
         } label: {
-            Label(t(coordinator.isRunning ? "Stop Listening" : "Start Listening") + " (\(hotkeys.toggleListening.display))", systemImage: coordinator.isRunning ? "stop.circle" : "play.circle")
+            Label(t(coordinator.isRunning ? "Stop Listening" : "Start Listening") + (hotkeys.toggleListening.isAssigned ? " (\(hotkeys.toggleListening.display))" : ""), systemImage: coordinator.isRunning ? "stop.circle" : "play.circle")
         }
         .disabled(coordinator.isTransitioning)
 
@@ -366,6 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func toggleOverlay() {
+        guard !coordinator.onboarding.isPresentingGuide else { return }
         overlay?.toggleVisibility()
         DebugLog.log("overlay.visibility visible=\(overlay?.isVisible == true)")
     }
