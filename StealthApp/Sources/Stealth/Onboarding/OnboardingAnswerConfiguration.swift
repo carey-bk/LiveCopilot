@@ -43,14 +43,6 @@ struct OnboardingAnswerConfiguration: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("analysis-provider-description")
-            if settings.isOpenAIAnalysis {
-                Toggle(b("Use speech OpenAI key", "与语音识别共用 OpenAI 密钥"), isOn: Binding(
-                    get: { coordinator.hasAPIKey && settings.reasoningService == .sharedOpenAI },
-                    set: { coordinator.settings.selectAnalysisService($0 && coordinator.hasAPIKey ? .sharedOpenAI : .separateOpenAI) }))
-                    .disabled(!coordinator.hasAPIKey)
-                    .toggleStyle(.checkbox).font(.system(size: 12))
-                    .accessibilityIdentifier("analysis-share-openai-key")
-            }
             if settings.reasoningService == .compatible {
                 Divider()
                 OnboardingCompatibleConnection(coordinator: coordinator)
@@ -81,7 +73,16 @@ struct OnboardingAnswerConfiguration: View {
                 select: { coordinator.settings.selectRecommendedAnalysisService($0) }
             )
             .accessibilityIdentifier("onboarding-analysis-provider")
-            Spacer(minLength: 8)
+            if settings.isOpenAIAnalysis {
+                Toggle(b("Use speech OpenAI key", "与语音识别共用 OpenAI 密钥"), isOn: Binding(
+                    get: { coordinator.hasAPIKey && settings.reasoningService == .sharedOpenAI },
+                    set: { coordinator.settings.selectAnalysisService($0 && coordinator.hasAPIKey ? .sharedOpenAI : .separateOpenAI) }))
+                    .disabled(!coordinator.hasAPIKey)
+                    .toggleStyle(.checkbox).font(.system(size: 11))
+                    .fixedSize()
+                    .accessibilityIdentifier("analysis-share-openai-key")
+            }
+            Spacer(minLength: 6)
             if settings.reasoningService != .compatible {
                 recommendationControl
             }
@@ -127,19 +128,14 @@ private struct AnalysisProviderMenu: View {
 
     var body: some View {
         Menu {
-            Section(b("Direct APIs", "主流直连")) {
-                item(.separateOpenAI)
-                item(.anthropic)
-            }
-            Section(b("Regional & Multilingual", "中文与多语服务")) {
-                item(.deepSeek)
-                item(.qwen)
-                item(.glm)
-                item(.kimi)
-            }
-            Section(b("Custom", "自定义")) {
-                item(.compatible)
-            }
+            item(.separateOpenAI)
+            item(.anthropic)
+            item(.deepSeek)
+            item(.qwen)
+            item(.glm)
+            item(.kimi)
+            Divider()
+            item(.compatible)
         } label: {
             HStack(spacing: 7) {
                 AnalysisProviderLogo(service: selected, size: 15)
@@ -174,8 +170,8 @@ struct AnalysisModelFields: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Row 1: Model + Reasoning (max 2 controls per row so 860 pt never crowds).
-            HStack(alignment: .center, spacing: 16) {
+            // Single compact row: Model + Reasoning + (Processing speed OR Region, which never appear together).
+            HStack(alignment: .center, spacing: 12) {
                 if !knownModels.isEmpty {
                     HStack(spacing: 6) {
                         Text(b("Model", "模型")).foregroundStyle(.secondary).fixedSize()
@@ -208,56 +204,50 @@ struct AnalysisModelFields: View {
                         .fixedSize().disabled(settings.analysisThinking == .modelDefault)
                         .accessibilityLabel(b("Reasoning", "推理深度")).accessibilityIdentifier("onboarding-analysis-effort")
                 }
-                Spacer(minLength: 0)
-            }.font(.system(size: 12))
-
-            // Row 2 (contextual): Processing speed for OpenAI, or Region endpoint for Qwen / GLM / Kimi.
-            if settings.isOpenAIAnalysis {
-                HStack(spacing: 6) {
-                    Text(b("Processing speed", "处理速度")).foregroundStyle(.secondary).fixedSize()
-                    Menu {
-                        let modes = AnalysisConfigurations.processingModes(model: settings.analysisModel)
-                        let primary = modes.filter { recommended(settings.analysisThinking, processing: $0) }
-                        ForEach(primary) { processingOption($0) }
-                        let others = modes.filter { !recommended(settings.analysisThinking, processing: $0) }
-                        if !others.isEmpty {
-                            if primary.isEmpty {
-                                ForEach(others) { processingOption($0) }
-                            } else {
-                                Menu(b("More options", "更多档位")) { ForEach(others) { processingOption($0) } }
-                            }
-                        }
-                    } label: { Text(settings.analysisProcessing.name) }
-                        .fixedSize().disabled(!settings.supportsOpenAIFast)
-                        .accessibilityLabel(b("Processing mode", "处理模式"))
-                        .accessibilityIdentifier("onboarding-openai-processing")
-                    Spacer(minLength: 0)
-                }.font(.system(size: 12))
-            } else if !settings.reasoningService.regionOptions.isEmpty {
-                HStack(spacing: 6) {
-                    Text(b("Region", "服务区域")).foregroundStyle(.secondary).fixedSize()
-                    Menu {
-                        ForEach(settings.reasoningService.regionOptions) { region in
-                            Button { settings.selectAnalysisRegion(region) } label: {
-                                if settings.selectedAnalysisRegion == region {
-                                    Label(region.title(settings.language), systemImage: "checkmark")
+                if settings.isOpenAIAnalysis {
+                    HStack(spacing: 6) {
+                        Text(b("Speed", "速度")).foregroundStyle(.secondary).fixedSize()
+                        Menu {
+                            let modes = AnalysisConfigurations.processingModes(model: settings.analysisModel)
+                            let primary = modes.filter { recommended(settings.analysisThinking, processing: $0) }
+                            ForEach(primary) { processingOption($0) }
+                            let others = modes.filter { !recommended(settings.analysisThinking, processing: $0) }
+                            if !others.isEmpty {
+                                if primary.isEmpty {
+                                    ForEach(others) { processingOption($0) }
                                 } else {
-                                    Text(region.title(settings.language))
+                                    Menu(b("More options", "更多档位")) { ForEach(others) { processingOption($0) } }
                                 }
                             }
-                        }
-                    } label: {
-                        Text(settings.selectedAnalysisRegion?.title(settings.language) ?? b("Custom endpoint", "自定义端点"))
+                        } label: { Text(settings.analysisProcessing.name) }
+                            .fixedSize().disabled(!settings.supportsOpenAIFast)
+                            .accessibilityLabel(b("Processing mode", "处理模式"))
+                            .accessibilityIdentifier("onboarding-openai-processing")
                     }
-                    .fixedSize()
-                    .accessibilityLabel(b("Service region", "服务区域"))
-                    .accessibilityIdentifier("analysis-region-picker")
-                    Text(b("Keys are stored separately per region.", "各区域端点密钥独立隔离"))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                    Spacer(minLength: 0)
-                }.font(.system(size: 12))
-            }
+                } else if !settings.reasoningService.regionOptions.isEmpty {
+                    HStack(spacing: 6) {
+                        Text(b("Region", "服务区域")).foregroundStyle(.secondary).fixedSize()
+                        Menu {
+                            ForEach(settings.reasoningService.regionOptions) { region in
+                                Button { settings.selectAnalysisRegion(region) } label: {
+                                    if settings.selectedAnalysisRegion == region {
+                                        Label(region.title(settings.language), systemImage: "checkmark")
+                                    } else {
+                                        Text(region.title(settings.language))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(settings.selectedAnalysisRegion?.title(settings.language) ?? b("Custom endpoint", "自定义端点"))
+                        }
+                        .fixedSize()
+                        .help(b("Keys are stored separately per region.", "各区域端点密钥独立隔离"))
+                        .accessibilityLabel(b("Service region", "服务区域"))
+                        .accessibilityIdentifier("analysis-region-picker")
+                    }
+                }
+                Spacer(minLength: 0)
+            }.font(.system(size: 12))
 
             if let notice = currentCatalogModel?.deprecationNotice(settings.language) {
                 HStack(alignment: .center, spacing: 10) {

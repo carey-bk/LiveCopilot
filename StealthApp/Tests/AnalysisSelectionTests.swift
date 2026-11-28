@@ -418,7 +418,7 @@ final class AnalysisSelectionTests: XCTestCase {
         XCTAssertEqual(settings.glmConnection.thinking, .low)
         settings.glmConnection.thinking = .max
         settings.selectAnalysisService(.kimi)
-        XCTAssertEqual(settings.kimiConnection.thinking, .disabled)
+        XCTAssertEqual(settings.kimiConnection.thinking, .low)
         settings.selectAnalysisModel("kimi-k3")
         XCTAssertEqual(settings.kimiConnection.thinking, .low)
         settings.selectAnalysisService(.deepSeek)
@@ -499,7 +499,7 @@ final class AnalysisSelectionTests: XCTestCase {
         settings.selectAnalysisService(.qwen); settings.analysisThinking = .low
         XCTAssertTrue(AnalysisPerformance.selection(settings).matchingSample?.productReference == true)
         XCTAssertEqual(AnalysisPerformance.selection(settings).matchingSample?.firstTokenSeconds, 2)
-        settings.selectAnalysisService(.kimi)
+        settings.selectAnalysisService(.kimi); settings.selectAnalysisModel("kimi-k2.6")
         XCTAssertTrue(AnalysisPerformance.selection(settings).matchesConfiguration)
         settings.kimiConnection.baseURL = "https://custom.example/v1"
         XCTAssertFalse(AnalysisPerformance.selection(settings).matchesConfiguration)
@@ -743,7 +743,7 @@ extension AnalysisSelectionTests {
     func testFiveRecommendationsRestoreSavedChoicesAndKeepEndpointKeys() throws {
         let expected: [(ReasoningService, String, AnalysisThinking)] = [
             (.separateOpenAI, "gpt-6-sol", .low), (.deepSeek, "deepseek-flash", .disabled),
-            (.qwen, "qwen3.8-flash", .disabled), (.glm, "glm-5.3-flashx", .low), (.kimi, "kimi-k2.6", .disabled)
+            (.qwen, "qwen3.8-flash", .disabled), (.glm, "glm-5.3-flashx", .low), (.kimi, "kimi-k3.1-pro-highspeed", .low)
         ]
         var settings = AppSettings()
         for (service, model, mode) in expected {
@@ -829,7 +829,7 @@ extension AnalysisSelectionTests {
         XCTAssertNil(AnalysisPerformance.selection(settings).sample)
         settings.selectAnalysisService(.glm); settings.analysisThinking = .high
         XCTAssertNil(AnalysisPerformance.selection(settings).sample, "FlashX must not borrow Flash high")
-        settings.selectAnalysisService(.kimi); settings.analysisThinking = .enabled
+        settings.selectAnalysisService(.kimi); settings.selectAnalysisModel("kimi-k2.6"); settings.analysisThinking = .enabled
         XCTAssertEqual(AnalysisPerformance.selection(settings).matchingSample?.firstAnswerSeconds, 80.95)
         XCTAssertNotEqual(AnalysisPerformance.selection(settings).matchingSample?.firstTokenSeconds, 80.95)
     }
@@ -908,9 +908,10 @@ extension AnalysisSelectionTests {
         XCTAssertEqual(AnalysisConfigurations.topFive.map(\.model), ["gpt-6-sol", "deepseek-flash", "gpt-6-luna", "gpt-6-sol", "glm-5.3-flashx"])
         XCTAssertEqual(AnalysisConfigurations.all.filter(\.providerDefault).count, 5)
         for row in AnalysisConfigurations.all {
-            XCTAssertEqual(AnalysisConfigurations.recommended(model: row.model, thinking: row.thinking, processing: row.processing), row.recommended || (row.model == "gpt-6-luna" && row.thinking == .low && row.processing == .fast))
+            let expectedRecommended = row.model == "kimi-k2.6" ? false : (row.recommended || (row.model == "gpt-6-luna" && row.thinking == .low && row.processing == .fast))
+            XCTAssertEqual(AnalysisConfigurations.recommended(model: row.model, thinking: row.thinking, processing: row.processing), expectedRecommended)
             XCTAssertTrue(AnalysisConfigurations.processingModes(model: row.model).contains(row.processing))
-            if row.providerDefault {
+            if row.providerDefault && row.model != "kimi-k2.6" {
                 var settings = AppSettings(); settings.selectRecommendedAnalysisService(row.service)
                 XCTAssertEqual(AnalysisConfigurations.selection(settings)?.id, row.id)
             }
@@ -1340,22 +1341,24 @@ extension AnalysisSelectionTests {
             XCTAssertNil(settings.selectedAnalysisRegion)
         }
 
-        // 2. One-click Kimi K2.6 migration switches to Kimi K3.1 Pro (Low) while preserving endpoint & credential.
+        // 2. One-click Kimi K2.6 migration switches to Kimi K3.1 Pro Highspeed (Low) while preserving endpoint & credential.
         var kimi = AppSettings()
         kimi.selectRecommendedAnalysisService(.kimi)
+        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro-highspeed")
+        kimi.selectAnalysisModel("kimi-k2.6")
         kimi.selectAnalysisRegion(ReasoningService.kimi.regionOptions[1]) // .ai intl
         XCTAssertEqual(kimi.analysisModel, "kimi-k2.6")
         let beforeURL = kimi.kimiConnection.baseURL
         let beforeCred = try kimi.analysisCredentialReference()
         kimi.migrateDeprecatedAnalysisModel()
-        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro")
+        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro-highspeed")
         XCTAssertEqual(kimi.analysisThinking, .low)
         XCTAssertEqual(kimi.kimiConnection.baseURL, beforeURL)
         XCTAssertEqual(try kimi.analysisCredentialReference(), beforeCred)
 
         // Non-deprecated models are untouched.
         kimi.migrateDeprecatedAnalysisModel()
-        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro")
+        XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro-highspeed")
     }
 
     /// Opt-in Batch 3/4 audit renderer: captures the "Analysis & Answers" Settings page and Onboarding
@@ -1424,6 +1427,7 @@ extension AnalysisSelectionTests {
                                             mockDefaults: errDefaults, mockKnowledgeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(errSuite))
                 errApp.settings.language = .simplifiedChinese
                 errApp.settings.selectRecommendedAnalysisService(.kimi)
+                errApp.settings.selectAnalysisModel("kimi-k2.6")
                 errApp.hasAnalysisKey = true
                 _ = try? await errApp.testAnalysisConnection()
                 try await render("settings-analysis-zh-kimi-error-860.png", app: errApp, size: NSSize(width: 860, height: 920))

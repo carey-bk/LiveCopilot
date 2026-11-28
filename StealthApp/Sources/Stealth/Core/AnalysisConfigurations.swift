@@ -93,14 +93,16 @@ enum AnalysisConfigurations {
         }
     }
     static func recommended(model: String, thinking: AnalysisThinking, processing: AnalysisProcessing) -> Bool {
-        if ["claude-sonnet-5-5", "claude-haiku-5-5"].contains(model) {
+        if model == "kimi-k2.6" { return false }
+        if ["claude-sonnet-5-5", "claude-haiku-5-5", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro"].contains(model) {
             return thinking == .low && processing == .standard
         }
         return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
             all.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing && $0.recommended }
     }
     static func modelIsRecommended(_ model: String) -> Bool {
-        ["claude-sonnet-5-5", "claude-haiku-5-5"].contains(model) || rows(model: model).contains { $0.recommended }
+        if model == "kimi-k2.6" { return false }
+        return ["claude-sonnet-5-5", "claude-haiku-5-5", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro"].contains(model) || rows(model: model).contains { $0.recommended }
     }
     static func processingModes(model: String) -> [AnalysisProcessing] {
         if let catalogModel = AnalysisModelCatalog.models.first(where: { $0.id == model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }) {

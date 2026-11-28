@@ -63,7 +63,7 @@ enum CoreChecks {
             try expect(settings.deepSeekModel == "deepseek-flash" && settings.deepSeekEffort == "none", "DeepSeek analysis default is not Flash Off")
             try expect(settings.qwenConnection.model == "qwen3.8-flash" && settings.qwenConnection.thinking == .disabled, "Qwen Flash default is missing")
             try expect(settings.glmConnection.model == "glm-5.3-flashx" && settings.glmConnection.thinking == .low, "GLM Flash default must leave mandatory thinking enabled")
-            try expect(settings.kimiConnection.model == "kimi-k2.6" && settings.kimiConnection.thinking == .disabled, "Kimi recommended thinking mode changed")
+            try expect(settings.kimiConnection.model == "kimi-k3.1-pro-highspeed" && settings.kimiConnection.thinking == .low, "Kimi recommended thinking mode changed")
             let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
             try expect(restored == settings, "analysis defaults did not persist")
             let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"reasoningModel":"gpt-5.6-sol","qwenConnection":{"baseURL":"https://dashscope.aliyuncs.com/compatible-mode/v1","model":"qwen-plus","thinking":"disabled"},"glmConnection":{"baseURL":"https://open.bigmodel.cn/api/paas/v4","model":"glm-5.2","thinking":"modelDefault"}}"#.utf8))
@@ -1099,10 +1099,13 @@ enum CoreChecks {
             if service != .sharedOpenAI && service != .separateOpenAI {
                 try expect(output == "42 毫秒 [S1]" && !output.contains("private-reasoning"), "final text/source corrupted or reasoning leaked")
                 try expect((body["messages"] as? [[String: String]])?.last?["content"]?.contains("[S1]") == true, "evidence omitted")
-                try expect((body["thinking"] != nil) == (service == .anthropic || service == .deepSeek || service == .kimi || service == .glm), "vendor options leaked to custom service")
+                try expect((body["thinking"] != nil) == (service == .anthropic || service == .deepSeek || service == .glm), "vendor options leaked to custom service")
                 if service == .anthropic {
                     try expect(request.value(forHTTPHeaderField: "anthropic-version") == AnthropicMessagesProvider.apiVersion, "anthropic-version header missing")
                     try expect((body["output_config"] as? [String: String])?["effort"] == "low", "Anthropic effort missing")
+                }
+                if service == .kimi {
+                    try expect(body["model"] as? String == "kimi-k3.1-pro-highspeed" && body["reasoning_effort"] as? String == "low", "Kimi default should use effort-only K3.1 Pro Highspeed")
                 }
             } else {
                 try expect(body["store"] as? Bool == false, "OpenAI storage contract changed")
@@ -1151,8 +1154,10 @@ enum CoreChecks {
                     try expect(body["reasoning_effort"] as? String == thinking.effort, "wrong effort parameter")
                     if service == .qwen {
                         try expect(body["enable_thinking"] as? Bool == (thinking != .disabled) && body["thinking"] == nil, "Qwen wire format incorrect")
+                    } else if service == .kimi {
+                        try expect(body["thinking"] == nil && body["enable_thinking"] == nil, "Kimi K3.1 effort-only wire format incorrect")
                     } else {
-                        try expect((body["thinking"] as? [String: String])?["type"] == (thinking == .disabled ? "disabled" : "enabled") && body["enable_thinking"] == nil, "GLM/Kimi wire format incorrect")
+                        try expect((body["thinking"] as? [String: String])?["type"] == (thinking == .disabled ? "disabled" : "enabled") && body["enable_thinking"] == nil, "GLM wire format incorrect")
                     }
                 }
             }

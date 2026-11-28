@@ -94,7 +94,7 @@ extension ReasoningService {
         switch self {
         case .qwen: return "https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope"
         case .glm: return "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash"
-        case .kimi: return "https://platform.kimi.com/docs/guide/kimi-k2-6-quickstart"
+        case .kimi: return "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart"
         default: return nil
         }
     }

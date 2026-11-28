@@ -82,9 +82,9 @@ enum AnalysisModelCatalog {
               modes: [.disabled, .enabled], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .kimiToggleOnly,
               thinkingAliases: [.low: .enabled, .medium: .enabled, .high: .enabled, .xhigh: .enabled, .max: .enabled],
-              deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro.",
-              deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro。",
-              migrationTargetModelID: "kimi-k3.1-pro"),
+              deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro Highspeed.",
+              deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro Highspeed。",
+              migrationTargetModelID: "kimi-k3.1-pro-highspeed"),
         .init(id: "kimi-k3", name: "Kimi K3", service: .kimi,
               modes: [.low, .high, .max], recommendedThinking: .low,
               processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
@@ -109,6 +109,7 @@ enum AnalysisModelCatalog {
         case .sharedOpenAI, .separateOpenAI: return model("gpt-6-sol", service: service)
         case .anthropic: return model("claude-sonnet-5-5", service: service)
         case .glm: return model("glm-5.3-flashx", service: service)
+        case .kimi: return model("kimi-k3.1-pro-highspeed", service: service)
         default: return models(for: service).first
         }
     }
@@ -133,7 +134,7 @@ enum AnalysisModelCatalog {
         case .deepSeek: text = ("Fast, cost-conscious answers for conversations primarily in Chinese.", "擅长中文对话，输出速度快，适合以中文为主的面试和会议。")
         case .qwen: text = ("Balanced speed, Chinese-language ability and cost for everyday exchanges.", "适合中英文问答与日常交流，兼顾响应速度、中文能力和成本。")
         case .glm: text = ("Faster output than Flash, at a higher price, for longer live answers.", "比普通 Flash 输出更快、价格更高，适合实时生成较长回答。")
-        case .kimi: text = ("For complex questions. Thinking can delay the visible answer; turn it off for faster replies.", "适合复杂理解与深度回答；思考会延长等待，实时场景可关闭。")
+        case .kimi: text = ("For complex questions with adaptive highspeed output.", "适合复杂理解与深度回答，默认采用高速输出通道。")
         case .compatible: text = ("Use the model ID and endpoint supplied by your service.", "使用服务商提供的模型 ID 与接口地址。")
         }
         return ServiceGuide.text(text.0, text.1, language)
@@ -146,7 +147,7 @@ enum AnalysisModelCatalog {
         case .deepSeek: text = ("Chinese-friendly · Low cost", "中文友好 · 低成本")
         case .qwen: text = ("Chinese-friendly · Balanced", "中文友好 · 稳定均衡")
         case .glm: text = ("Fast output · Live conversations", "高速输出 · 实时优先")
-        case .kimi: text = ("Thinking off · Shorter wait", "关闭思考 · 减少等待")
+        case .kimi: text = ("Complex questions · Highspeed", "复杂问答 · 高速输出")
         case .compatible: text = ("Custom connection", "自定义连接")
         }
         return ServiceGuide.text(text.0, text.1, language)
