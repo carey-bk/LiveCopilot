@@ -35,6 +35,8 @@
 - **测试**：`HybridLanguageTests.testNewSessionDoesNotSendArchivedAnswers`（`StealthApp/Tests/HybridLanguageTests.swift:199`）。流程是：手动提问 → `start()` → 再提问。断言第二个请求的 `recentAnswers` 为空，input 不含旧回答，检索词也不含旧回答的关键词。
 - **请复审**：是否还有其他路径读取 `answers` 作为上下文，但没有经过 `completedReplies`？
 
+- **真机测试后的产品调整（2026-11-28）**：用户确认，停止监听后再开始，应当延续同一场对话，直到点 ↻ 或退出应用。因此 `start()` 不再清空转写、对话和回答，而是通过 `resumableSession` 续上刚归档的那条历史记录（同一个 ID；用户手动改过的标题保留）。停止后直接手动提问，也会续上这场会话。`completedReplies` 按 `sessionAnswerIDs` 过滤的逻辑保留：续上会话时会恢复这些 ID，点 ↻ 后回答本身也会被清空。原来的测试 `testNewSessionDoesNotSendArchivedAnswers` 已替换为 `testStartAfterStopContinuesTheSession`、`testResetConversationStartsANewSession` 和 `testContinuedSessionKeepsManualTitle`。
+
 ### P1-3 下载阶段网络失败时，香港镜像回退会放弃安装，并提前弹出失败框
 
 - **根因**：

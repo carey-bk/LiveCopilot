@@ -125,7 +125,7 @@ extension SettingsView {
         .accessibilityIdentifier("overview-mode")
     }
     private func modeShortHint(_ mode: OperatingMode) -> String {
-        mode == .remote ? b("only the other side triggers answers", "仅对方提问触发回答")
+        mode == .remote ? b("only the other side triggers answers · headphones recommended", "仅对方提问触发回答 · 建议佩戴耳机")
                         : b("anyone in the room can trigger answers", "现场任何人提问都可触发")
     }
 

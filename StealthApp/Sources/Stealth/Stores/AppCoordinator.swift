@@ -291,6 +291,21 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var hasPendingUnsavedSession = false
     private var sessionStartedAt: Date?
     private var sessionWasVoice = false
+    /// The last archived session. Start (or a typed question) after Stop continues it: same
+    /// history record, transcript, conversation and answers stay. ↻ or quitting ends it.
+    private var resumableSession: (id: UUID, startedAt: Date, wasVoice: Bool, answerIDs: Set<UUID>)?
+    /// Opens the session that new speech or answers belong to: the archived one when it can be
+    /// continued (still in history), otherwise a new one.
+    private func beginOrResumeSession(voice: Bool) {
+        if let resumable = resumableSession, sessions.sessions.contains(where: { $0.id == resumable.id }) {
+            sessionArchiveID = resumable.id; sessionStartedAt = resumable.startedAt
+            sessionWasVoice = resumable.wasVoice || voice; sessionAnswerIDs = resumable.answerIDs
+        } else {
+            // Deleted from history meanwhile: the visible conversation stays, history starts anew.
+            resumableSession = nil
+            sessionStartedAt = Date(); sessionWasVoice = voice; sessionAnswerIDs = []
+        }
+    }
     private var sessionAnswerIDs = Set<UUID>()
     private var archivedAnswerSessions: [UUID: UUID] = [:]
     private var namingGenerations: [UUID: UUID] = [:]
@@ -1083,8 +1098,10 @@ final class AppCoordinator: ObservableObject {
             statusMessage = sessions.lastError ?? "Session history could not be saved. Check available disk space and permissions."
             return
         }
-        translation.resetSession(); conversation.reset(); transcript.clear(); activeDelegations = []; speakingSources = []
-        sessionStartedAt = Date(); sessionWasVoice = true; sessionAnswerIDs = []
+        // Stop then Start continues the conversation: the transcript, context and answers stay
+        // until ↻ (resetConversation) or quitting clears them.
+        activeDelegations = []; speakingSources = []
+        beginOrResumeSession(voice: true)
         echo.begin(sampleRate: settings.listeningService.sampleRate)
         endOwnTurn(); captureNotice = nil
         if isMock && testLiveProviderFactory == nil {
@@ -1201,7 +1218,9 @@ final class AppCoordinator: ObservableObject {
             translation.updatePreview("", speaker: speaker)
             if speaker == .them { noteFarEndText(fragment.text) }
             if speaker == .you, echoGuardApplies, isSpeakerEcho(&fragment) {
-                transcript.preserveOwnPreview(priorOwn)
+                // The preview kept for a confirmed turn is the user's words; one that itself
+                // repeats the far end is the same replay and is dropped with the final.
+                if !repeatsRecentFarEnd(priorOwn) { transcript.preserveOwnPreview(priorOwn) }
                 return
             }
             guard conversation.append(fragment) else { return }
@@ -1329,6 +1348,16 @@ final class AppCoordinator: ObservableObject {
             if final { echo.note { $0.textEchoFinals += 1 } }
             return .echo
         }
+        // Before an echo path is learned (start of a session, no echo yet measured) the audio can
+        // show neither replay nor the user. A long final that repeats the far end's recent words
+        // with not one frame of the user's own voice is replay (hardware report: similarity 0.76,
+        // own 0 ms, kept as You). Short finals ("好的", "OK") and any own-voice evidence keep it.
+        if final, let text, !assessment.referenceAbsent, assessment.ownMS == 0,
+           EchoText.tokens(text).count >= EchoText.minimumOwnTokens,
+           let similarity = EchoText.similarity(text, to: recent), similarity >= EchoText.unsupportedEchoSimilarity {
+            echo.note { $0.textEchoFinals += 1 }
+            return .echo
+        }
         if assessment.isOwn { return .own }
         guard assessment.systemActive else { return assessment.isEcho ? .echo : .unknown }
         if assessment.isEcho { return .echo }
@@ -1348,6 +1377,10 @@ final class AppCoordinator: ObservableObject {
             }
         }
         return .unknown
+    }
+    private func repeatsRecentFarEnd(_ text: String) -> Bool {
+        guard EchoText.tokens(text).count >= EchoText.minimumOwnTokens else { return false }
+        return (EchoText.similarity(text, to: farEndTexts.map(\.text)) ?? 0) >= EchoText.unsupportedEchoSimilarity
     }
     private func noteFarEndText(_ text: String) {
         guard echoGuardApplies, !text.isEmpty else { return }
@@ -1667,6 +1700,7 @@ final class AppCoordinator: ObservableObject {
         sessionStartedAt = nil // The completed round was archived above.
         isRunning = false
         translation.resetSession(); conversation.reset(); transcript.clear(); suggestion.reset(); answers.removeAll(); selectedAnswerID = nil; supersededAnswerIDs = []; mergedAnswerIDs = []; questionTurn = nil; lastOwnSpeechAt = nil
+        resumableSession = nil // ↻ ends the session; the next Start opens a new one.
         activeDelegations = []; speakingSources = []
         questionState = QuestionPhase.listening.rawValue
         settings.overlayAutoHeight = true
@@ -1704,6 +1738,7 @@ final class AppCoordinator: ObservableObject {
 
     private func handleSessionSaveResult(_ result: SessionStore.SaveResult?, snapshot: PendingSessionSnapshot) -> Bool {
         guard let result else {
+            resumableSession = nil
             sessionArchiveID = UUID(); hasPendingUnsavedSession = false
             sessionStartedAt = nil; sessionWasVoice = false; sessionAnswerIDs = []
             return true
@@ -1711,7 +1746,9 @@ final class AppCoordinator: ObservableObject {
         switch result.outcome {
         case .saved, .savedWithoutDraft:
             for answer in snapshot.answers { archivedAnswerSessions[answer.id] = result.record.id }
-            if snapshot.wasVoice && !isMock && !isShuttingDown && !result.record.namingInput.isEmpty {
+            resumableSession = (result.record.id, snapshot.startedAt, snapshot.wasVoice, sessionAnswerIDs)
+            // A continued session is named again with its new content, unless the user renamed it.
+            if snapshot.wasVoice && !isMock && !isShuttingDown && !result.record.namingInput.isEmpty && result.record.namingState != "manual" {
                 nameSession(result.record)
             }
             sessionArchiveID = UUID(); hasPendingUnsavedSession = false
@@ -1912,7 +1949,7 @@ final class AppCoordinator: ObservableObject {
         switch mode {
         case .reply: query = latest ?? "Help me answer the latest substantive question in this conversation."
         case .recap: query = "Summarize the recent conversation, decisions and unresolved questions."
-        case .followUp: query = "Suggest one useful follow-up question based on this conversation."
+        case .followUp: query = "Suggest one question I can ask the other side next, based on this conversation."
         }
         request(query: query, mode: mode, speaker: mode == .reply ? latestSpeaker : nil, useContext: true,
                 contextOverride: context, languageQuestion: latest)
@@ -2006,7 +2043,7 @@ final class AppCoordinator: ObservableObject {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !isTransitioning, !isShuttingDown else { return }
         guard query.count <= 8000 else { suggestion.fail("Keep a manual question under 8,000 characters."); return }
-        if sessionStartedAt == nil { sessionStartedAt = Date(); sessionWasVoice = false; sessionAnswerIDs = [] }
+        if sessionStartedAt == nil { beginOrResumeSession(voice: false) }
         let settings = settings, liveKey = cachedKey, analysisKey = cachedAnalysisKey
         let embedding = settings.knowledgeMode.usesKnowledgeBase ? try? embeddingProvider() : nil
         let id = scheduled?.answerID ?? UUID(); requestID = id

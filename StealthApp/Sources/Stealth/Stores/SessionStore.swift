@@ -90,6 +90,7 @@ final class SessionStore: ObservableObject {
     func saveSnapshot(id: UUID = UUID(), lines: [SessionLine], startedAt: Date, endedAt: Date = Date(), fragments: [TranscriptFragment] = [], answers: [SessionAnswer]) -> SessionRecord? {
         guard !lines.isEmpty || !answers.isEmpty, !deletedIDs.contains(id) else { return nil }
         var record = SessionRecord(id: id, startedAt: startedAt, endedAt: endedAt, lines: lines)
+        inheritTitle(&record)
         record.fragments = fragments; record.answers = answers; record.schemaVersion = 2
         guard persist(record, isNewRecord: true) else { return nil }
         upsertSession(record)
@@ -102,6 +103,7 @@ final class SessionStore: ObservableObject {
     func saveSnapshotConfirmed(id: UUID = UUID(), lines: [SessionLine], startedAt: Date, endedAt: Date = Date(), fragments: [TranscriptFragment] = [], answers: [SessionAnswer]) async -> SaveResult? {
         guard !lines.isEmpty || !answers.isEmpty, !deletedIDs.contains(id) else { return nil }
         var record = SessionRecord(id: id, startedAt: startedAt, endedAt: endedAt, lines: lines)
+        inheritTitle(&record)
         record.fragments = fragments; record.answers = answers; record.schemaVersion = 2
         let outcome: PersistOutcome
         let draftWriter = testDraftWriter
@@ -132,6 +134,13 @@ final class SessionStore: ObservableObject {
         }
         applyOutcome(outcome, for: record, upsertOnSuccess: true)
         return SaveResult(record: record, outcome: outcome)
+    }
+
+    /// A continued session is saved again under the same ID: keep the title it already has
+    /// (generated or renamed by the user) instead of resetting it to untitled.
+    private func inheritTitle(_ record: inout SessionRecord) {
+        guard let existing = sessions.first(where: { $0.id == record.id }) else { return }
+        record.generatedTitle = existing.generatedTitle; record.namingState = existing.namingState
     }
 
     @discardableResult
@@ -216,6 +225,8 @@ final class SessionStore: ObservableObject {
     }
 
     private func upsertSession(_ record: SessionRecord) {
+        var record = record
+        inheritTitle(&record) // a title may have arrived while this save was on disk
         if let index = sessions.firstIndex(where: { $0.id == record.id }) {
             sessions[index] = record
         } else {
@@ -250,6 +261,7 @@ final class SessionStore: ObservableObject {
     func saveSnapshotSync(id: UUID = UUID(), lines: [SessionLine], startedAt: Date, endedAt: Date = Date(), fragments: [TranscriptFragment] = [], answers: [SessionAnswer]) -> SaveResult? {
         guard !lines.isEmpty || !answers.isEmpty else { return nil }
         var record = SessionRecord(id: id, startedAt: startedAt, endedAt: endedAt, lines: lines)
+        inheritTitle(&record)
         record.fragments = fragments; record.answers = answers; record.schemaVersion = 2
         let outcome = Self.persistOnDisk(record, in: root, draftWriter: testDraftWriter)
         applyOutcome(outcome, for: record, upsertOnSuccess: true)

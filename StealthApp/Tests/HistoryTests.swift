@@ -407,19 +407,20 @@ final class HistoryTests: XCTestCase {
         await app.stop()
 
         XCTAssertFalse(app.hasPendingUnsavedSession, "TXT draft export failure must not treat a persisted JSON session as unsaved")
-        XCTAssertEqual(app.sessions.sessions.count, 2)
+        XCTAssertEqual(app.sessions.sessions.count, 1, "Start after the saved round continues the same record")
         XCTAssertTrue(app.sessions.lastDraftWarning?.contains("transcript draft could not be written") == true)
         XCTAssertTrue(app.statusMessage.contains("transcript draft could not be written"))
 
         // Reset must succeed cleanly without duplicating the saved session.
         await app.resetConversation()
         XCTAssertTrue(app.transcript.lines.isEmpty)
-        XCTAssertEqual(app.sessions.sessions.count, 2)
+        XCTAssertEqual(app.sessions.sessions.count, 1)
 
         await app.sessions.flush(timeout: 2.0)
         let reloadedFinal = SessionStore(root: sessionsDir, asyncIO: false)
-        XCTAssertEqual(reloadedFinal.sessions.count, 2)
-        XCTAssertTrue(reloadedFinal.sessions.contains(where: { $0.lines.first?.content == "JSON persisted while TXT draft failed" }))
+        XCTAssertEqual(reloadedFinal.sessions.count, 1)
+        XCTAssertTrue(reloadedFinal.sessions.first?.lines.contains(where: { $0.content == "Critical interview question that must not be lost" }) == true)
+        XCTAssertTrue(reloadedFinal.sessions.first?.lines.contains(where: { $0.content == "JSON persisted while TXT draft failed" }) == true)
 
         await app.shutdown()
     }

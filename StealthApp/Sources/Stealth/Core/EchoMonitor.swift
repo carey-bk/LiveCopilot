@@ -507,6 +507,9 @@ enum EchoText {
     /// At most this share, with enough tokens: different words, so the user's own speech.
     static let ownSimilarity = 0.3
     static let minimumOwnTokens = 6
+    /// A long final repeating at least this share of the far end, with no frame of the user's own
+    /// voice in its window, is replay even before an echo path is learned (start of a session).
+    static let unsupportedEchoSimilarity = 0.7
 
     /// Chinese and Japanese text (no spaces between words) compares character bigrams; other
     /// text, Korean included, compares lowercased words.

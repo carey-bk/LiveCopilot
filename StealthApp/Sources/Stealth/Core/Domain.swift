@@ -342,10 +342,18 @@ struct AnswerRequest {
             """
         case .followUp:
             return """
-            Task: suggest ONE useful follow-up question the user can ask aloud next.
-            Start with a 'Follow-up' heading (translated to the response language), then the direct
-            question in natural conversational language. Optionally add one short sentence explaining
-            its purpose in a separate note. Do not answer the question or provide a list of alternatives.
+            Task: suggest ONE question the user can ask the other side aloud next. The user is the
+            person this copilot assists: the speaker labelled You in the transcript, for example the
+            candidate in an interview, a participant in a meeting or the presenter in a defense. The
+            question goes from the user TO the other side (Them / Room): the interviewer, the
+            presenter or the committee. Never write a question the other side would ask the user, and
+            never quiz the user about their own experience, project or metrics. Build on what the
+            other side said: clarify a point they raised, their expectations or criteria, the team,
+            the role, the next steps, or a decision still open. In an interview, ask as the candidate
+            asking the interviewer. Start with a 'Follow-up' heading (translated to the response
+            language), then the direct question in natural conversational language, phrased as the
+            user would say it. Optionally add one short sentence explaining its purpose in a separate
+            note. Do not answer the question or provide a list of alternatives.
             """
         }
     }

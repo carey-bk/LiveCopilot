@@ -728,6 +728,42 @@ final class LayaCoordinatorTests: XCTestCase {
         await app.shutdown()
     }
 
+    /// Hardware report (2.13 review): early in a session, before any echo path was learned, the
+    /// speakers' replay of a long far-end sentence was kept as You (similarity 0.76, own 0 ms).
+    /// A long final repeating the far end with no own-voice frame is replay; with own voice, or
+    /// short, it is kept as before.
+    @MainActor func testLongReplayWithoutOwnVoiceIsDroppedBeforeEchoPathIsLearned() async {
+        let question = "你好欢迎参加今天的面试先请你用两分钟做一个自我介绍重点讲讲你最近做的一个项目"
+        let replay = "今天的面试用两分钟做一个自我介绍重点讲讲你最近做的一个项目"
+        for farActive in [true, false] {
+            let app = make(CountingLayaReasoning())
+            await app.start()
+            let far = SyntheticTalk.speech(seed: 1, seconds: 4)
+            let silence = [Float](repeating: 0, count: far.count)
+            feedEcho(app, far: farActive ? far : silence, mic: silence)
+            final(app, text: question, id: "them")
+            app.receiveMockEvent(.speechActivity(true), speaker: .you)
+            app.receiveMockEvent(.speechActivity(false), speaker: .you)
+            final(app, text: replay, id: "you-replay", speaker: .you, offset: 1200)
+            await pause(0.2)
+            XCTAssertFalse(app.transcript.lines.contains { $0.speaker == .you }, "far active \(farActive): replay kept as You")
+            XCTAssertEqual(app.echo.snapshot.ignoredFinals, 1)
+            await app.shutdown()
+        }
+        // A short acknowledgement that repeats the far end stays: too little text to call it replay.
+        let app = make(CountingLayaReasoning())
+        await app.start()
+        let far = SyntheticTalk.speech(seed: 1, seconds: 4)
+        feedEcho(app, far: far, mic: [Float](repeating: 0, count: far.count))
+        final(app, text: "好的，可以", id: "them")
+        app.receiveMockEvent(.speechActivity(true), speaker: .you)
+        app.receiveMockEvent(.speechActivity(false), speaker: .you)
+        final(app, text: "好的，可以", id: "you-ack", speaker: .you, offset: 1200)
+        await pause(0.2)
+        XCTAssertTrue(app.transcript.lines.contains { $0.speaker == .you })
+        await app.shutdown()
+    }
+
     @MainActor func testShortIndependentInterruptionIsAcceptedBeforeFinal() async {
         for text in ["等一下", "Sorry wait"] {
             let app = make(CountingLayaReasoning())

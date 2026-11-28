@@ -30,7 +30,7 @@ enum CoreChecks {
             request.mode = .recap
             try expect(request.instructions.contains("what was actually said") && !request.instructions.contains("Task: draft"), "recap uses reply instructions")
             request.mode = .followUp
-            try expect(request.instructions.contains("ONE useful follow-up question") && !request.instructions.contains("Task: summarize"), "follow-up uses recap instructions")
+            try expect(request.instructions.contains("ONE question the user can ask the other side") && !request.instructions.contains("Task: summarize"), "follow-up uses recap instructions")
         }
         try check("local services migrate independently and do not require OpenAI for DeepSeek") {
             let empty = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))

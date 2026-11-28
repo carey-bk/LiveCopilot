@@ -91,8 +91,8 @@ extension SettingsView {
     func modeHint(_ mode: OperatingMode) -> String {
         switch mode {
         case .remote:
-            return b("System audio is Them, your microphone is You. Only questions from Them trigger automatic answers.",
-                     "系统音频为对方，麦克风为我。只有对方的提问会触发自动回答。")
+            return b("System audio is Them, your microphone is You. Only questions from Them trigger automatic answers. Headphones are recommended: speakers can replay the other side into your microphone.",
+                     "系统音频为对方，麦克风为我。只有对方的提问会触发自动回答。建议佩戴耳机，避免扬声器把对方的声音传进麦克风。")
         case .inPerson:
             return b("One room microphone, speakers are not separated. A question from anyone in the room can trigger an automatic answer.",
                      "只用房间麦克风，不区分说话人。房间里任何人的提问都可能触发自动回答。")

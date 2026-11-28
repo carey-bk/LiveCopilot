@@ -154,6 +154,17 @@ final class HybridLanguageTests: XCTestCase {
                               emitMockConversation: false, mockDefaults: defaults,
                               mockKnowledgeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(name))
     }
+    /// Like scriptedApp, with its own history folder so tests can count records.
+    @MainActor private func isolatedHistoryApp(_ reasoner: ScriptedReasoner) -> AppCoordinator {
+        let name = "LiveCopilot-Session-Tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        addTeardownBlock { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+        return AppCoordinator(mock: true, layaPredictor: { _, _ in 0.96 }, mockReasoning: reasoner,
+                              emitMockConversation: false, mockDefaults: defaults,
+                              mockKnowledgeDirectory: root.appendingPathComponent("knowledge"),
+                              sessionStoreRoot: root.appendingPathComponent("sessions"))
+    }
     @MainActor private func scriptedApp(_ reasoner: ScriptedReasoner) -> AppCoordinator {
         let name = "LiveCopilot-Prior-Tests-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
@@ -194,24 +205,85 @@ final class HybridLanguageTests: XCTestCase {
         await app.shutdown()
     }
 
-    /// The overlay keeps the archived round's answers after it ends, but a new listening session
-    /// must not send them to the model or into retrieval.
-    @MainActor func testNewSessionDoesNotSendArchivedAnswers() async throws {
+    /// Stop then Start continues the conversation (product decision after the 2.13 hardware test):
+    /// the transcript, context and earlier answers stay, and history keeps one record for it.
+    @MainActor func testStartAfterStopContinuesTheSession() async throws {
         let reasoner = ScriptedReasoner([Self.communityAnswer, "## 建议回答\n第二个回答。"])
-        let app = scriptedApp(reasoner)
+        let app = isolatedHistoryApp(reasoner)
         app.settings.includeConversation = true
+        app.transcript.commit("谈谈你的社群运营经历", speaker: .them)
         app.askText("谈谈你的社群运营经历"); await settled(app)
+        await app.start(); await app.stop()
+        let archived = try XCTUnwrap(app.sessions.sessions.first?.id)
         await app.start()
         XCTAssertTrue(app.isRunning)
-        XCTAssertFalse(app.answers.isEmpty, "the archived answer stays visible")
+        XCTAssertTrue(app.transcript.lines.contains { $0.content.contains("社群运营") }, "the transcript stays")
         app.askText("你怎么实现的 160+ 这个数字"); await settled(app)
         XCTAssertEqual(reasoner.requests.count, 2)
         let second = reasoner.requests[1]
-        XCTAssertTrue(second.recentAnswers.isEmpty)
-        XCTAssertFalse(second.input.contains("Recent suggested answers"))
-        XCTAssertFalse(second.input.contains("自建社群"))
-        XCTAssertFalse(second.query.lexical.contains("自建社群"), "retrieval does not carry the archived answer")
+        XCTAssertEqual(second.recentAnswers.map(\.question), ["谈谈你的社群运营经历"], "earlier answers stay context")
+        XCTAssertTrue(second.input.contains("自建社群 160+ 用户沉淀"))
         await app.stop()
+        XCTAssertEqual(app.sessions.sessions.map(\.id), [archived], "one history record, continued")
+        XCTAssertEqual(app.sessions.sessions.first?.answers?.count, 2)
+        await app.shutdown()
+    }
+
+    /// ↻ ends the session: nothing of the earlier conversation is sent afterwards, and the next
+    /// round is a new history record.
+    @MainActor func testResetConversationStartsANewSession() async throws {
+        let reasoner = ScriptedReasoner([Self.communityAnswer, "## 建议回答\n第二个回答。"])
+        let app = isolatedHistoryApp(reasoner)
+        app.settings.includeConversation = true
+        app.askText("谈谈你的社群运营经历"); await settled(app)
+        await app.resetConversation()
+        XCTAssertTrue(app.answers.isEmpty)
+        app.askText("你怎么实现的 160+ 这个数字"); await settled(app)
+        let second = reasoner.requests[1]
+        XCTAssertTrue(second.recentAnswers.isEmpty)
+        XCTAssertFalse(second.input.contains("自建社群"))
+        await app.resetConversation()
+        XCTAssertEqual(app.sessions.sessions.count, 2)
+        await app.shutdown()
+    }
+
+    /// Recap and follow-up need only conversation context, not active listening, like answers;
+    /// a follow-up is a question from the user to the other side.
+    @MainActor func testRecapAndFollowUpWorkAfterStopAndFollowUpAsksTheOtherSide() async throws {
+        let reasoner = ScriptedReasoner(["## 总结\n已讨论项目。", "## 追问\n团队目前最大的挑战是什么？", "## 总结\n继续。"])
+        let app = isolatedHistoryApp(reasoner)
+        app.settings.recapEnabled = true; app.settings.followUpEnabled = true
+        await app.start()
+        app.receiveMockEvent(.transcript(.init(id: "q", speaker: .them, text: "请介绍一下你最近做的一个项目。",
+                                               startMS: 0, endMS: 1500, receivedAt: Date())), speaker: .them)
+        await app.stop()
+        XCTAssertFalse(app.isRunning)
+        app.requestSuggestion(mode: .recap); await settled(app)
+        app.requestSuggestion(mode: .followUp); await settled(app)
+        XCTAssertEqual(reasoner.requests.map(\.mode), [.recap, .followUp])
+        let followUp = try XCTUnwrap(reasoner.requests.last)
+        XCTAssertTrue(followUp.instructions.contains("from the user TO the other side"))
+        XCTAssertTrue(followUp.instructions.contains("Never write a question the other side would ask the user"))
+        XCTAssertTrue(followUp.query.question.contains("ask the other side"))
+        await app.start()
+        app.requestSuggestion(mode: .recap); await settled(app)
+        XCTAssertEqual(reasoner.requests.count, 3, "context survives Stop → Start")
+        await app.shutdown()
+    }
+
+    /// A continued session keeps the title the user gave it.
+    @MainActor func testContinuedSessionKeepsManualTitle() async throws {
+        let reasoner = ScriptedReasoner([Self.communityAnswer, "## 建议回答\n第二个回答。"])
+        let app = isolatedHistoryApp(reasoner)
+        app.askText("谈谈你的社群运营经历"); await settled(app)
+        await app.start(); await app.stop()
+        let id = try XCTUnwrap(app.sessions.sessions.first?.id)
+        app.renameSession(id, title: "社群面试")
+        app.askText("你怎么实现的 160+ 这个数字"); await settled(app)
+        await app.start(); await app.stop()
+        XCTAssertEqual(app.sessions.sessions.count, 1)
+        XCTAssertEqual(app.sessions.sessions.first?.generatedTitle, "社群面试")
+        XCTAssertEqual(app.sessions.sessions.first?.namingState, "manual")
         await app.shutdown()
     }
 
