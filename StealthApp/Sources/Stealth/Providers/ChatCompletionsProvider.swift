@@ -47,7 +47,7 @@ struct ChatCompletionsProvider: ReasoningProvider {
             body["thinking"] = ["type": mode == .disabled ? "disabled" : "enabled"]
         case .kimiEffortOnly:
             if let effort = mode.effort { body["reasoning_effort"] = effort }
-        case .responsesEffort:
+        case .responsesEffort, .anthropicAdaptive:
             break
         }
     }
@@ -115,6 +115,8 @@ enum ReasoningProviderFactory {
         switch settings.reasoningService {
         case .sharedOpenAI, .separateOpenAI:
             return OpenAIReasoningProvider(key: key, model: settings.reasoningModel, effort: settings.reasoningEffort, processing: settings.analysisProcessing, transport: transport)
+        case .anthropic:
+            return AnthropicMessagesProvider(key: key, model: settings.anthropicModel, effort: settings.anthropicEffort, transport: transport)
         case .deepSeek:
             return ChatCompletionsProvider(key: key, model: settings.deepSeekModel, endpoint: URL(string: "https://api.deepseek.com/chat/completions")!, deepSeekEffort: settings.deepSeekEffort, transport: transport)
         case .qwen, .glm, .kimi:

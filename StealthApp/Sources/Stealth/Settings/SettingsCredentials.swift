@@ -182,7 +182,7 @@ struct CredentialEditor: View {
     private var analysisConnectionIdentity: String {
         let s = coordinator.settings
         return [s.reasoningService.rawValue, s.analysisModel, s.reasoningEffort, s.analysisProcessing.rawValue,
-                s.deepSeekEffort, s.presetConnection?.thinking.rawValue ?? "",
+                s.anthropicEffort, s.deepSeekEffort, s.presetConnection?.thinking.rawValue ?? "",
                 (try? s.analysisCredentialReference().account) ?? "invalid"].joined(separator: "|")
     }
     private var available: Bool { analysis ? coordinator.hasAnalysisKey : coordinator.hasAPIKey }

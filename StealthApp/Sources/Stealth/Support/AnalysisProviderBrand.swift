@@ -4,6 +4,7 @@ extension ReasoningService {
     var brandName: String {
         switch self {
         case .sharedOpenAI, .separateOpenAI: return "OpenAI"
+        case .anthropic: return "Anthropic"
         case .deepSeek: return "DeepSeek"
         case .qwen: return "Qwen"
         case .glm: return "GLM"
@@ -14,6 +15,7 @@ extension ReasoningService {
     var logoResource: String? {
         switch self {
         case .sharedOpenAI, .separateOpenAI: return "OpenAI-Logomark.svg"
+        case .anthropic: return "ProviderLogos/Anthropic.svg"
         case .deepSeek: return "ProviderLogos/DeepSeek.svg"
         case .qwen: return "ProviderLogos/Qwen.png"
         case .glm: return "ProviderLogos/GLM.png"

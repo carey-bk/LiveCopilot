@@ -66,6 +66,8 @@ struct AppSettings: Codable, Equatable {
     var qwenConnection = AnalysisConnection.qwen
     var glmConnection = AnalysisConnection.glm
     var kimiConnection = AnalysisConnection.kimi
+    var anthropicModel = AnalysisModelCatalog.recommended(for: .anthropic)!.id
+    var anthropicEffort = "low"
     var deepSeekModel = AnalysisModelCatalog.recommended(for: .deepSeek)!.id
     var deepSeekEffort = "none"
     var compatibleBaseURL = ""
@@ -100,7 +102,7 @@ struct AppSettings: Codable, Equatable {
         case recapEnabled, followUpEnabled
         case transcriptFontSize, transcriptExpandedLines, answerFontSize, qwenConnection, glmConnection, kimiConnection
         case listeningService, liveSpeechLanguage, appleSpeechLanguage, embeddingService, overlayAutoHeight, overlayEdgeHide
-        case liveModel, reasoningModel, embeddingModel, reasoningEffort, openAIProcessing, mode, scenario, automaticSuggestions, includeConversation, retrievalCount, language, background, excludeOverlayFromCapture, reasoningService, deepSeekModel, deepSeekEffort, compatibleBaseURL, compatiblePath, compatibleModel
+        case liveModel, reasoningModel, embeddingModel, reasoningEffort, openAIProcessing, mode, scenario, automaticSuggestions, includeConversation, retrievalCount, language, background, excludeOverlayFromCapture, reasoningService, anthropicModel, anthropicEffort, deepSeekModel, deepSeekEffort, compatibleBaseURL, compatiblePath, compatibleModel
     }
     init(from decoder: Decoder) throws {
         self.init()
@@ -145,6 +147,8 @@ struct AppSettings: Codable, Equatable {
         showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? showMenuBarIcon
         excludeOverlayFromCapture = (try? c.decodeIfPresent(Bool.self, forKey: .excludeOverlayFromCapture)) ?? excludeOverlayFromCapture
         reasoningService = (try? c.decodeIfPresent(ReasoningService.self, forKey: .reasoningService)) ?? reasoningService
+        anthropicModel = (try? c.decodeIfPresent(String.self, forKey: .anthropicModel)) ?? anthropicModel
+        anthropicEffort = (try? c.decodeIfPresent(String.self, forKey: .anthropicEffort)) ?? anthropicEffort
         deepSeekModel = (try? c.decodeIfPresent(String.self, forKey: .deepSeekModel)) ?? deepSeekModel
         deepSeekEffort = (try? c.decodeIfPresent(String.self, forKey: .deepSeekEffort)) ?? deepSeekEffort
         compatibleBaseURL = (try? c.decodeIfPresent(String.self, forKey: .compatibleBaseURL)) ?? compatibleBaseURL

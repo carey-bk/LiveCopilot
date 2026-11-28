@@ -78,12 +78,13 @@ enum AppBackground: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ReasoningService: String, Codable, CaseIterable, Identifiable {
-    case sharedOpenAI, separateOpenAI, deepSeek, qwen, glm, kimi, compatible
+    case sharedOpenAI, separateOpenAI, anthropic, deepSeek, qwen, glm, kimi, compatible
     var id: String { rawValue }
     var label: String {
         switch self {
         case .sharedOpenAI: return "Use Live service's OpenAI"
         case .separateOpenAI: return "OpenAI · separate key"
+        case .anthropic: return "Anthropic · Claude"
         case .deepSeek: return "DeepSeek"
         case .qwen: return "Qwen"
         case .glm: return "GLM · Zhipu"
@@ -100,6 +101,7 @@ struct CredentialReference: Equatable, Sendable {
     var account: String { NSUserName() + accountSuffix }
     static let live = Self(service: "LiveCopilot-OpenAI")
     static let separateOpenAI = Self(service: "LiveCopilot-Reasoning-OpenAI")
+    static let anthropic = Self(service: "LiveCopilot-Reasoning-Anthropic")
     static let deepSeek = Self(service: "LiveCopilot-Reasoning-DeepSeek")
 }
 
@@ -107,6 +109,7 @@ extension AppSettings {
     var analysisModel: String {
         switch reasoningService {
         case .sharedOpenAI, .separateOpenAI: return reasoningModel
+        case .anthropic: return anthropicModel
         case .deepSeek: return deepSeekModel
         case .qwen, .glm, .kimi: return presetConnection!.model
         case .compatible: return compatibleModel
@@ -116,6 +119,7 @@ extension AppSettings {
         switch reasoningService {
         case .sharedOpenAI: return .live
         case .separateOpenAI: return .separateOpenAI
+        case .anthropic: return .anthropic
         case .deepSeek: return .deepSeek
         case .qwen, .glm, .kimi:
             return CredentialReference(service: "LiveCopilot-Reasoning-" + reasoningService.rawValue,

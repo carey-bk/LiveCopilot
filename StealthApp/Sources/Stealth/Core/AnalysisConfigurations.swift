@@ -72,6 +72,7 @@ enum AnalysisConfigurations {
     static func route(for service: ReasoningService) -> String? {
         switch service {
         case .sharedOpenAI, .separateOpenAI: return "openai"
+        case .anthropic: return "anthropic"
         case .deepSeek: return "deepseek"
         case .qwen: return "qwen-cn"
         case .glm: return "glm-cn"
@@ -92,10 +93,15 @@ enum AnalysisConfigurations {
         }
     }
     static func recommended(model: String, thinking: AnalysisThinking, processing: AnalysisProcessing) -> Bool {
-        featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
+        if ["claude-sonnet-5-5", "claude-haiku-5-5"].contains(model) {
+            return thinking == .low && processing == .standard
+        }
+        return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
             all.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing && $0.recommended }
     }
-    static func modelIsRecommended(_ model: String) -> Bool { rows(model: model).contains { $0.recommended } }
+    static func modelIsRecommended(_ model: String) -> Bool {
+        ["claude-sonnet-5-5", "claude-haiku-5-5"].contains(model) || rows(model: model).contains { $0.recommended }
+    }
     static func processingModes(model: String) -> [AnalysisProcessing] {
         if let catalogModel = AnalysisModelCatalog.models.first(where: { $0.id == model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }) {
             return catalogModel.processingModes

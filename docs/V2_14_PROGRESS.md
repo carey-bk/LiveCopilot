@@ -54,3 +54,46 @@
 - **GPT-6.2 Astra**：报告明确标注“本轮可留给自定义 ID 或进阶选择”，本批未加入内置菜单，用户仍可通过自定义 API Model ID 使用。
 - **GLM-5.4**：按报告说明通用按量 API 尚未开放，本批不预填未公开报价或端点。
 - **汇率快照**：继续沿用现有 ECB `2026-10-09` 快照并在展示时注明汇率日期，避免引入未核对的新汇率数字。
+
+---
+
+## 第 2 批：Anthropic（Claude）原生接入（逻辑层与最小入口）
+
+### 改动文件与要点
+- `StealthApp/Sources/Stealth/Providers/AnthropicMessagesProvider.swift`（新增）并注册至 `StealthApp/LiveCopilot.xcodeproj/project.pbxproj`
+  - 原生直连 `POST https://api.anthropic.com/v1/messages`，发送 `Authorization: Bearer <key>`、`anthropic-version: 2026-10-21`、`Content-Type: application/json`。
+  - 复用 `HTTPTransport` 与 `ServerSentEvents`。字段映射：`instructions -> system`、`input -> messages[0]`（`role: "user"`）、`stream: true`、`max_tokens: 4096`（会话标题为 `1024`，对齐 P1-17）；已知 Claude 模型发送 `thinking: {"type": "adaptive"}` 与 `output_config: {"effort": ...}`，省略采样参数（不发 `temperature`/`top_p`/`top_k`）；未收录自定义模型不发思考参数。
+  - 流式事件处理：`message_start` 记为 `.firstServiceEvent`；`thinking` / `redacted_thinking` 内容块或 `thinking_delta` 记为 `.reasoningStarted` 且绝不输出思考文本；仅非空 `text_delta` 输出正文；跳过 `ping`、`content_block_stop` 及未知事件；仅当收到 `message_stop`、允许的终止原因（`end_turn` / `stop_sequence`）且存在非空正文时判成功。
+  - `max_tokens` 截断、提前 EOF、HTTP 200 内 SSE `error` 均保留已输出的部分正文并抛出明确错误；消费者取消时将取消传播至底层 `HTTPTransport` 任务。
+- `StealthApp/Sources/Stealth/Core/AppPreferences.swift` & `StealthApp/Sources/Stealth/Core/Domain.swift` & `StealthApp/Sources/Stealth/Core/AnalysisPresets.swift`
+  - 新增 `ReasoningService.anthropic` 与独立 Keychain 凭据引用 `CredentialReference.anthropic`（service: `LiveCopilot-Reasoning-Anthropic`，account: 当前用户名，绝不复用 Live / OpenAI Key）。
+  - `AppSettings` 新增 `anthropicModel`（默认 `claude-sonnet-5-5`）与 `anthropicEffort`（默认 `low`），兼容旧版 JSON 缺省解码。
+- `StealthApp/Sources/Stealth/Core/AnalysisModelCatalog.swift`、`AnalysisPricing.swift`、`AnalysisPerformance.swift`、`AnalysisConfigurations.swift`
+  - 新增首发 3 款 Claude 模型：`claude-sonnet-5-5`（Low，推荐）、`claude-haiku-5-5`（Low，经济推荐）、`claude-opus-5-5`（Medium，仅手动选用）。
+  - 补充 2026-11-28 核对价格（Sonnet USD 2/10、Haiku USD 0.10/0.50 [≤100K]、Opus USD 4/20）与 AA Performance v3 公开快照（明确标注为公开快照，非本机实测）。
+- `StealthApp/Sources/Stealth/Core/ServiceHTTPFailure.swift`、`Providers/OpenAIHTTP.swift`、`Onboarding/OnboardingAnalysisChoice.swift`、`Stores/TranscriptTranslationStore.swift`
+  - 新增 `.overloaded`（529 / `overloaded_error`）并区分 401（`.authentication`）、403（`.permission`）、404（`.model`）、429（`.rateLimit`）、529（`.overloaded`）。
+  - `ServiceHTTPFailure` 仅记录安全分类、HTTP 状态码、错误类型与 `requestID`（来自 `request-id` / `x-request-id` 响应头或 SSE `request_id`），`diagnosticSummary` 与日志绝不记录请求正文、回答原文或密钥。
+- `StealthApp/Sources/Stealth/Providers/ChatCompletionsProvider.swift`、`Onboarding/OnboardingAnswerConfiguration.swift`、`Settings/SettingsReadiness.swift`、`Settings/SettingsCredentials.swift`、`Support/AnalysisProviderBrand.swift`、`Resources/ProviderLogos/Anthropic.svg`
+  - `ReasoningProviderFactory.make` 分派 `.anthropic` 到 `AnthropicMessagesProvider`。
+  - 界面仅加最小服务商入口（Provider Picker 中的 `Anthropic (Claude)`）、就绪提示、连接指纹字段与品牌图标资源。
+
+### 新增与更新测试
+- `StealthApp/Tests/AnalysisSelectionTests.swift`
+  - 扩展 `testCatalogModelsAndEveryReasoningModeUseCorrectWireParameters` 与 `testUnknownModelAndLegacyIllegalEffortCannotLeakReasoningParameters` 覆盖全部 17 款模型（含 3 款 Claude）与未知自定义模型。
+  - 新增 `testAnthropicRequestMappingCredentialsAndLaunchCatalog`：覆盖请求头、字段映射、无采样参数、独立 `CredentialReference.anthropic`、不继承 Live Key、Sonnet/Haiku 推荐与 Opus 手动选用。
+  - 新增 `testAnthropicSSEStreamingTruncationErrorsAndCancellation`：使用离线 SSE fixture 覆盖 `message_start`/`thinking_delta`/`ping`/未知事件/空 `text_delta`/正常完成、`AnalysisConnectionProbe`、`max_tokens` 截断保留部分正文、提前 EOF 保留部分正文、SSE `error`（含 `request_id` 且不泄露密钥/原文）、空流失败、401/403/404/429/529 错误区分与流取消传播。
+- `StealthApp/Tests/HistoryTests.swift`
+  - 扩展 `testNamingUsesLightweightThinkingAndRoomyTitleCap`：覆盖 Claude 走 `AppCoordinator.lightweightThinking`（`claude-opus-5-5` 从 `xhigh` 降档至 `low`）及标题上限 `max_tokens == 1024`。
+- `StealthApp/Tests/CoreChecks.swift`
+  - 扩展全服务商路由与凭据隔离检查，加入 Anthropic 原生 SSE fixture 及 `anthropic-version` / `output_config.effort` 校验。
+
+### 验证命令输出摘要
+- `bash StealthApp/scripts/test-core.sh`：通过（100 deterministic checks passed，0 失败）
+- `bash StealthApp/scripts/test-laya-trigger.sh`：通过（32 checks passed，0 失败）
+- `env -u OPENAI_API_KEY xcodebuild -project StealthApp/LiveCopilot.xcodeproj -scheme LiveCopilot -derivedDataPath /tmp/lc-214.noindex test`：通过（Executed 383 tests, with 26 tests skipped and 0 failures，`TEST SUCCEEDED`）
+
+### 与报告不一致或暂不处理的地方
+- **Haiku `disabled` 与 Sonnet `between_tools`**：报告指出这两项“可以单独试……两种设置需独立测速”。本批首发统一走标准 `thinking: {"type": "adaptive"}` + `output_config.effort`（`low`/`medium`/`high`/`xhigh`），未提前开放未实测的特殊思考变体。
+- **多 Workspace ID 头**：报告提及多 workspace key 需按规则传 workspace ID；首期保持单 API Key 最小直连路径，暂不增加自定义 workspace ID 输入框（避免在第 3 批重构前改动页面结构）。
+- **Anthropic 品牌图标**：新增矢量 SVG `Resources/ProviderLogos/Anthropic.svg` 以满足 `OnboardingTests.testProviderBrandAssetsAreBundledAndCustomEndpointHasNoVendorLogo` 对所有内置服务商图标的打包校验。

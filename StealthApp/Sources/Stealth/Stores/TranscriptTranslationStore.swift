@@ -108,13 +108,13 @@ final class TranscriptTranslationStore: ObservableObject {
         lastError = error.localizedDescription
         consecutiveFailures += 1
         if let http = error as? ServiceHTTPFailure {
-            DebugLog.log("translation.failed kind=\(http.kind) status=\(http.status)")
+            DebugLog.log("translation.failed \(http.diagnosticSummary)")
             switch http.kind {
             case .authentication, .billing, .permission, .model:
                 // Permanent credential/account/model failure: open circuit until user fixes settings/key.
                 circuitOpen = true
                 return
-            case .rateLimit:
+            case .rateLimit, .overloaded:
                 let delay = min(60.0, rateLimitBackoffSeconds * pow(2.0, Double(min(4, consecutiveFailures - 1))))
                 backoffUntil = ProcessInfo.processInfo.systemUptime + delay
                 scheduleBackoffPump(after: delay)

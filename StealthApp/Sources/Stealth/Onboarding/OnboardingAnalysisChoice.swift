@@ -8,7 +8,7 @@ enum OnboardingAnalysisChoice {
 }
 
 enum OnboardingConnectionFailure: Equatable {
-    case authentication, billing, permission, model, parameters, rateLimit, timeout, network, service
+    case authentication, billing, permission, model, parameters, rateLimit, overloaded, timeout, network, service
     static func classify(_ error: Error) -> Self {
         if let kind = (error as? ServiceHTTPFailure)?.kind ?? ServiceHTTPFailure.kind(fromSafeMessage: error.localizedDescription) {
             switch kind {
@@ -18,6 +18,7 @@ enum OnboardingConnectionFailure: Equatable {
             case .model: return .model
             case .parameters: return .parameters
             case .rateLimit: return .rateLimit
+            case .overloaded: return .overloaded
             case .service: return .service
             }
         }
@@ -37,6 +38,7 @@ enum OnboardingConnectionFailure: Equatable {
         case .model: text = ("Model or endpoint unavailable", "模型或接口不可用")
         case .parameters: text = ("Unsupported request configuration", "请求参数不受支持")
         case .rateLimit: text = ("Request frequency or quota limit", "请求频率或额度受限")
+        case .overloaded: text = ("Service temporarily overloaded", "服务暂时过载")
         case .timeout: text = ("Connection test timed out", "连接测试超时")
         case .network: text = ("Network issue", "网络异常")
         case .service: text = ("Connection test failed", "连接测试失败")
@@ -52,6 +54,7 @@ enum OnboardingConnectionFailure: Equatable {
         case .model: text = ("Check the API Model ID and endpoint. A 404 can mean the model or API path does not exist.", "请检查 API Model ID 与接口地址；404 可能表示模型或接口路径不存在。")
         case .parameters: text = ("Check the model ID and its supported reasoning parameters.", "请检查模型 ID 及该模型支持的推理参数。")
         case .rateLimit: text = ("Retry later. If it persists, check API balance and usage limits; a 429 alone does not confirm missing funds.", "请稍后重试；若持续失败，再检查 API 余额与用量上限。仅凭 429 无法确认是否未充值。")
+        case .overloaded: text = ("The service is temporarily overloaded (529). Wait a moment and retry.", "服务暂时过载（529），请稍等片刻后重试。")
         case .timeout: text = ("The service did not answer in time. Retry, or choose a faster model or lower effort.", "服务未及时返回回答，可重试或选择更快的模型及更低推理档位。")
         case .network: text = ("Check your network and service address, then retry or set up later.", "请检查网络及服务地址后重试，也可以稍后设置。")
         case .service: text = ("The service did not provide a specific cause. Check API billing and whether the key has expired or been revoked, then retry.", "服务未返回明确原因。可检查 API 是否已充值，以及密钥是否已过期或被撤销，再重试。")

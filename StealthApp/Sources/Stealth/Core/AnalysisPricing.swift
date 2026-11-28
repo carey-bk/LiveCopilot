@@ -184,7 +184,21 @@ enum AnalysisPricing {
         quote("kimi-k3.1-pro-highspeed", "kimi-intl", .usd, 4, 20,
               "https://platform.kimi.ai/",
               "International highspeed general API, standard uncached input. Thinking tokens are billed as output.",
-              "国际高速通用 API、标准未缓存输入；思考 Token 计入输出。")
+              "国际高速通用 API、标准未缓存输入；思考 Token 计入输出。"),
+
+        // Anthropic direct Messages API (verified 2026-11-28)
+        quote("claude-sonnet-5-5", "anthropic", .usd, 2, 10,
+              "https://platform.claude.com/docs/en/models/sonnet-5-5/overview",
+              "Anthropic direct API, standard uncached input. Prompt caching and batching have separate rates; adaptive thinking tokens count as output.",
+              "Anthropic 官方直连、标准未缓存输入；提示缓存与批处理另有报价，自适应思考 Token 计入输出。"),
+        quote("claude-haiku-5-5", "anthropic", .usd, 0.10, 0.50,
+              "https://platform.claude.com/docs/en/models/haiku-5-5/overview",
+              "Anthropic direct API, ≤100K input tokens (USD 0.50 / 2.50 above 100K). Prompt caching has separate rates; thinking tokens count as output.",
+              "Anthropic 官方直连，输入 ≤100K Token（超过 100K 为 USD 0.50 / 2.50）；缓存另计，思考 Token 计入输出。"),
+        quote("claude-opus-5-5", "anthropic", .usd, 4, 20,
+              "https://platform.claude.com/docs/en/models/overview",
+              "Anthropic direct API, standard uncached input. Prompt caching and batching have separate rates; adaptive thinking tokens count as output.",
+              "Anthropic 官方直连、标准未缓存输入；提示缓存与批处理另有报价，自适应思考 Token 计入输出。")
     ]
 
     static func display(_ settings: AppSettings) -> AnalysisPriceDisplay? {

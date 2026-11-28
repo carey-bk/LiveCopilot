@@ -27,6 +27,7 @@ struct OnboardingAnswerConfiguration: View {
             HStack(spacing: 10) {
                 Picker(b("Provider", "AI 服务商"), selection: provider) {
                     Text("OpenAI").tag(ReasoningService.separateOpenAI)
+                    Text("Anthropic (Claude)").tag(ReasoningService.anthropic)
                     Text("DeepSeek").tag(ReasoningService.deepSeek)
                     Text("Qwen").tag(ReasoningService.qwen)
                     Text("GLM").tag(ReasoningService.glm)

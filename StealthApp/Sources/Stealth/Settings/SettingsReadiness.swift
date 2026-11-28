@@ -100,6 +100,7 @@ struct SettingsReadiness: Equatable {
         guard !ready else { return .ready }
         switch i.reasoningService {
         case .sharedOpenAI, .separateOpenAI: return .needsSetup(b("No OpenAI key saved", "尚未保存 OpenAI 密钥"))
+        case .anthropic: return .needsSetup(b("No Anthropic key saved", "尚未保存 Anthropic 密钥"))
         case .compatible: return .needsSetup(b("No key saved for the custom service", "自定义接口尚未保存密钥"))
         case .deepSeek: return .needsSetup(b("No DeepSeek key saved", "尚未保存 DeepSeek 密钥"))
         case .qwen: return .needsSetup(b("No Qwen key saved", "尚未保存 Qwen 密钥"))

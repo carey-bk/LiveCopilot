@@ -655,6 +655,9 @@ extension AnalysisSelectionTests {
             (.separateOpenAI, "gpt-6.1-sol", [.low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6.2-sol", [.low, .medium, .high, .xhigh, .max]),
             (.separateOpenAI, "gpt-6.1-terra", [.disabled, .low, .medium, .high, .xhigh, .max]),
+            (.anthropic, "claude-sonnet-5-5", [.low, .medium, .high, .xhigh]),
+            (.anthropic, "claude-haiku-5-5", [.low, .medium, .high, .xhigh]),
+            (.anthropic, "claude-opus-5-5", [.low, .medium, .high, .xhigh]),
             (.deepSeek, "deepseek-flash", [.disabled, .low, .high, .max]),
             (.qwen, "qwen3.8-flash", [.disabled, .low, .medium, .xhigh]),
             (.qwen, "qwen4-max", [.disabled, .low, .high, .xhigh]),
@@ -676,6 +679,7 @@ extension AnalysisSelectionTests {
                 let provider = try ReasoningProviderFactory.make(settings: settings, liveKey: "must-not-use", analysisKey: "fixture")
                 let http: URLRequest
                 if let openai = provider as? OpenAIReasoningProvider { http = try openai.httpRequest(answer) }
+                else if let anthropic = provider as? AnthropicMessagesProvider { http = try anthropic.httpRequest(answer) }
                 else { http = try XCTUnwrap(provider as? ChatCompletionsProvider).httpRequest(answer) }
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: http.httpBody!) as? [String: Any])
                 XCTAssertEqual(body["model"] as? String, model)
@@ -688,6 +692,13 @@ extension AnalysisSelectionTests {
                     XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], mode.referenceKey)
                     XCTAssertNil(body["thinking"]); XCTAssertNil(body["reasoning_effort"])
                     XCTAssertTrue((body["input"] as? String)?.contains("synthetic") == true)
+                } else if service == .anthropic {
+                    XCTAssertEqual(http.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+                    XCTAssertEqual(http.value(forHTTPHeaderField: "anthropic-version"), AnthropicMessagesProvider.apiVersion)
+                    XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "adaptive")
+                    XCTAssertEqual((body["output_config"] as? [String: String])?["effort"], mode.effort)
+                    XCTAssertNil(body["temperature"]); XCTAssertNil(body["top_p"]); XCTAssertNil(body["top_k"])
+                    XCTAssertNil(body["reasoning"]); XCTAssertNil(body["reasoning_effort"])
                 } else {
                     XCTAssertNil(body["reasoning"])
                     XCTAssertEqual(body["reasoning_effort"] as? String, mode.effort)
@@ -718,9 +729,10 @@ extension AnalysisSelectionTests {
             let provider = try ReasoningProviderFactory.make(settings: settings, liveKey: "fixture", analysisKey: "fixture")
             let http: URLRequest
             if let p = provider as? OpenAIReasoningProvider { http = try p.httpRequest(answer) }
+            else if let p = provider as? AnthropicMessagesProvider { http = try p.httpRequest(answer) }
             else { http = try XCTUnwrap(provider as? ChatCompletionsProvider).httpRequest(answer) }
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: http.httpBody!) as? [String: Any])
-            for field in ["reasoning", "reasoning_effort", "thinking", "enable_thinking"] { XCTAssertNil(body[field], "\(service) \(field)") }
+            for field in ["reasoning", "reasoning_effort", "thinking", "enable_thinking", "output_config"] { XCTAssertNil(body[field], "\(service) \(field)") }
         }
         XCTAssertEqual(AnalysisModelCatalog.normalized("none", model: "gpt-6.1-sol", service: .separateOpenAI), .low)
         XCTAssertEqual(AnalysisModelCatalog.normalized("low", model: "kimi-k2.6", service: .kimi), .enabled)
@@ -1105,6 +1117,239 @@ extension AnalysisSelectionTests {
         XCTAssertEqual(decoded.kimiConnection.thinking, .disabled)
         XCTAssertEqual(decoded.compatibleBaseURL, "https://openrouter.ai/api/v1")
         XCTAssertEqual(decoded.compatibleModel, "custom/my-model")
+        XCTAssertEqual(decoded.anthropicModel, "claude-sonnet-5-5")
+        XCTAssertEqual(decoded.anthropicEffort, "low")
+    }
+
+    func testAnthropicRequestMappingCredentialsAndLaunchCatalog() throws {
+        var settings = AppSettings()
+        settings.selectRecommendedAnalysisService(.anthropic)
+        XCTAssertEqual(settings.analysisModel, "claude-sonnet-5-5")
+        XCTAssertEqual(settings.analysisThinking, .low)
+        XCTAssertTrue(settings.usesRecommendedAnalysis)
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("claude-sonnet-5-5"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("claude-haiku-5-5"))
+        XCTAssertFalse(AnalysisConfigurations.modelIsRecommended("claude-opus-5-5"))
+        XCTAssertEqual(AnalysisPricing.display(settings)?.input, 2)
+        XCTAssertEqual(AnalysisPricing.display(settings)?.output, 10)
+        XCTAssertEqual(AnalysisPerformance.selection(settings).matchingSample?.firstTokenSeconds, 3.55)
+
+        // Independent Keychain CredentialReference and no Live key inheritance.
+        let anthropicRef = try settings.analysisCredentialReference()
+        XCTAssertEqual(anthropicRef, .anthropic)
+        XCTAssertNotEqual(anthropicRef, .live)
+        XCTAssertNotEqual(anthropicRef, .separateOpenAI)
+        XCTAssertNotEqual(anthropicRef, .deepSeek)
+        XCTAssertThrowsError(try ReasoningProviderFactory.make(settings: settings, liveKey: "openai-live-only", analysisKey: nil))
+
+        // Request body mapping: instructions -> system, input -> user message, adaptive thinking + effort, no sampling params.
+        let provider = try XCTUnwrap(ReasoningProviderFactory.make(settings: settings, liveKey: "never-use", analysisKey: "claude-fixture-key") as? AnthropicMessagesProvider)
+        let answer = AnswerRequest(query: .formulate(question: "Explain B-trees.", context: ""), conversation: "", scenario: .interview, sources: [])
+        let http = try provider.httpRequest(answer)
+        XCTAssertEqual(http.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+        XCTAssertEqual(http.httpMethod, "POST")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Authorization"), "Bearer claude-fixture-key")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "anthropic-version"), "2026-10-21")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(http.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, "claude-sonnet-5-5")
+        XCTAssertEqual(body["stream"] as? Bool, true)
+        XCTAssertEqual(body["max_tokens"] as? Int, 4096)
+        XCTAssertEqual(body["system"] as? String, answer.instructions)
+        let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages[0]["role"], "user")
+        XCTAssertEqual(messages[0]["content"], answer.input)
+        XCTAssertEqual((body["thinking"] as? [String: String])?["type"], "adaptive")
+        XCTAssertEqual((body["output_config"] as? [String: String])?["effort"], "low")
+        XCTAssertNil(body["temperature"]); XCTAssertNil(body["top_p"]); XCTAssertNil(body["top_k"])
+    }
+
+    func testAnthropicSSEStreamingTruncationErrorsAndCancellation() async throws {
+        // 1. Happy path: message_start, thinking block + delta (hidden), empty text_delta ignored,
+        //    ping & unknown events ignored, text_delta streamed, end_turn + message_stop succeeds.
+        let okLines = [
+            "event: message_start",
+            #"data: {"type":"message_start","message":{"id":"msg_01","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5-5"}}"#,
+            "",
+            "event: ping",
+            #"data: {"type":"ping"}"#,
+            "",
+            "event: content_block_start",
+            #"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            "",
+            "event: content_block_delta",
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hidden chain"}}"#,
+            "",
+            "event: content_block_stop",
+            #"data: {"type":"content_block_stop","index":0}"#,
+            "",
+            "event: future_unknown_event",
+            #"data: {"type":"future_unknown_event","foo":"bar"}"#,
+            "",
+            "event: content_block_delta",
+            #"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":""}}"#,
+            "",
+            "event: content_block_delta",
+            #"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hello "}}"#,
+            "",
+            "event: content_block_delta",
+            #"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Claude!"}}"#,
+            "",
+            "event: message_delta",
+            #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":12}}"#,
+            "",
+            "event: message_stop",
+            #"data: {"type":"message_stop"}"#,
+            ""
+        ]
+        let stageRecorder = StageRecorder()
+        var request = AnswerRequest(query: .formulate(question: "Say hello", context: ""), conversation: "", scenario: .interview, sources: [])
+        request.onStreamProgress = { stage, _ in await stageRecorder.record(stage) }
+        let okProvider = AnthropicMessagesProvider(key: "fixture", model: "claude-sonnet-5-5", effort: "low", transport: ScriptedSSETransport(lines: okLines))
+        var collected = ""
+        for try await delta in okProvider.stream(request) { collected += delta }
+        XCTAssertEqual(collected, "Hello Claude!")
+        let stages = await stageRecorder.stages
+        XCTAssertEqual(stages, [.firstServiceEvent, .reasoningStarted])
+        // Connection probe works via AnalysisConnectionProbe.
+        try await AnalysisConnectionProbe.run(provider: okProvider)
+
+        // 2. max_tokens truncation retains partial text and throws clear truncation error.
+        let truncatedLines = [
+            #"data: {"type":"message_start","message":{"id":"msg_02"}}"#, "",
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Partial answer"}}"#, "",
+            #"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#, "",
+            #"data: {"type":"message_stop"}"#, ""
+        ]
+        let truncProvider = AnthropicMessagesProvider(key: "fixture", model: "claude-sonnet-5-5", transport: ScriptedSSETransport(lines: truncatedLines))
+        var partial = ""
+        do {
+            for try await delta in truncProvider.stream(request) { partial += delta }
+            XCTFail("Expected truncation error")
+        } catch {
+            XCTAssertEqual(partial, "Partial answer")
+            XCTAssertTrue(error.localizedDescription.contains("Partial text is retained"))
+        }
+
+        // 3. Premature EOF (no message_stop) retains partial text and throws.
+        let eofLines = [
+            #"data: {"type":"message_start","message":{"id":"msg_03"}}"#, "",
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Before drop"}}"#, ""
+        ]
+        let eofProvider = AnthropicMessagesProvider(key: "fixture", model: "claude-sonnet-5-5", transport: ScriptedSSETransport(lines: eofLines))
+        var eofPartial = ""
+        do {
+            for try await delta in eofProvider.stream(request) { eofPartial += delta }
+            XCTFail("Expected premature EOF error")
+        } catch {
+            XCTAssertEqual(eofPartial, "Before drop")
+        }
+
+        // 4. In-stream SSE error retains partial text, maps overloaded_error, preserves request_id, hides secret/content.
+        let sseErrorLines = [
+            #"data: {"type":"message_start","message":{"id":"msg_04"}}"#, "",
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Halfway"}}"#, "",
+            #"data: {"type":"error","request_id":"req_abc123","error":{"type":"overloaded_error","message":"sk-ant-secret-body"}}"#, ""
+        ]
+        let errProvider = AnthropicMessagesProvider(key: "fixture", model: "claude-sonnet-5-5", transport: ScriptedSSETransport(lines: sseErrorLines))
+        var errPartial = ""
+        do {
+            for try await delta in errProvider.stream(request) { errPartial += delta }
+            XCTFail("Expected SSE error")
+        } catch let failure as ServiceHTTPFailure {
+            XCTAssertEqual(errPartial, "Halfway")
+            XCTAssertEqual(failure.kind, .overloaded)
+            XCTAssertEqual(failure.requestID, "req_abc123")
+            XCTAssertEqual(failure.errorType, "overloaded_error")
+            XCTAssertFalse(failure.localizedDescription.contains("sk-ant-secret"))
+            XCTAssertFalse(failure.diagnosticSummary.contains("sk-ant-secret"))
+            XCTAssertTrue(failure.diagnosticSummary.contains("req_abc123"))
+        }
+
+        // 5. Empty text stream fails even with message_stop + end_turn.
+        let emptyLines = [
+            #"data: {"type":"message_start","message":{"id":"msg_05"}}"#, "",
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}"#, "",
+            #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#, "",
+            #"data: {"type":"message_stop"}"#, ""
+        ]
+        let emptyProvider = AnthropicMessagesProvider(key: "fixture", model: "claude-sonnet-5-5", transport: ScriptedSSETransport(lines: emptyLines))
+        do {
+            for try await _ in emptyProvider.stream(request) {}
+            XCTFail("Expected empty stream error")
+        } catch {}
+
+        // 6. Distinct error mapping for 401 / 403 / 404 / 429 / 529.
+        let statusCases: [(Int, String, ServiceHTTPFailure.Kind, OnboardingConnectionFailure)] = [
+            (401, "authentication_error", .authentication, .authentication),
+            (403, "permission_error", .permission, .permission),
+            (404, "not_found_error", .model, .model),
+            (429, "rate_limit_error", .rateLimit, .rateLimit),
+            (529, "overloaded_error", .overloaded, .overloaded)
+        ]
+        for (status, type, expectedKind, expectedUI) in statusCases {
+            let body = Data(#"{"type":"error","error":{"type":"\#(type)","message":"private-prompt-leak"}}"#.utf8)
+            let failure = ServiceHTTPFailure(status: status, data: body, requestID: "req_\(status)")
+            XCTAssertEqual(failure.kind, expectedKind)
+            XCTAssertEqual(failure.requestID, "req_\(status)")
+            XCTAssertEqual(OnboardingConnectionFailure.classify(failure), expectedUI)
+            XCTAssertFalse(failure.localizedDescription.contains("private-prompt-leak"))
+        }
+
+        // 7. Cancellation propagates to underlying transport task.
+        let cancelFlag = CancellationFlag()
+        let slowTransport = CancellableSSETransport(flag: cancelFlag)
+        let slowProvider = AnthropicMessagesProvider(key: "fixture", model: "claude-sonnet-5-5", transport: slowTransport)
+        let consumer = Task {
+            for try await _ in slowProvider.stream(request) {}
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        consumer.cancel()
+        _ = await consumer.result
+        try await Task.sleep(for: .milliseconds(30))
+        let cancelled = await cancelFlag.wasCancelled
+        XCTAssertTrue(cancelled, "Cancelling stream consumer must propagate to underlying HTTP transport")
+    }
+}
+
+private actor StageRecorder {
+    private(set) var stages: [PipelineTrace.Stage] = []
+    func record(_ stage: PipelineTrace.Stage) { stages.append(stage) }
+}
+
+private actor CancellationFlag {
+    private(set) var wasCancelled = false
+    func markCancelled() { wasCancelled = true }
+}
+
+private struct ScriptedSSETransport: HTTPTransport {
+    let lines: [String]
+    func data(for request: URLRequest) async throws -> (Data, Int) { (Data(), 200) }
+    func lines(for request: URLRequest) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            for line in lines { continuation.yield(line) }
+            continuation.finish()
+        }
+    }
+}
+
+private struct CancellableSSETransport: HTTPTransport {
+    let flag: CancellationFlag
+    func data(for request: URLRequest) async throws -> (Data, Int) { (Data(), 200) }
+    func lines(for request: URLRequest) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                continuation.yield(#"data: {"type":"message_start","message":{"id":"msg_cancel"}}"#)
+                continuation.yield("")
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
+                await flag.markCancelled()
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 }
 

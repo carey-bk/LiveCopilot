@@ -52,6 +52,7 @@ extension ReasoningService {
     var pricingURL: String? {
         switch self {
         case .sharedOpenAI, .separateOpenAI: return "https://developers.openai.com/api/docs/models"
+        case .anthropic: return "https://platform.claude.com/docs/en/models/overview"
         case .deepSeek: return "https://api-docs.deepseek.com/quick_start/pricing/"
         case .qwen: return "https://help.aliyun.com/zh/model-studio/model-pricing"
         case .glm: return "https://bigmodel.cn/pricing"
@@ -79,6 +80,7 @@ extension AppSettings {
         guard analysisModel != model else { return }
         switch reasoningService {
         case .sharedOpenAI, .separateOpenAI: reasoningModel = model
+        case .anthropic: anthropicModel = model
         case .deepSeek: deepSeekModel = model
         case .qwen, .glm, .kimi: presetConnection?.model = model
         case .compatible: compatibleModel = model

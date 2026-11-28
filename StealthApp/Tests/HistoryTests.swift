@@ -139,6 +139,16 @@ final class HistoryTests: XCTestCase {
         let urlRequest = try OpenAIReasoningProvider(key: "test", model: "gpt-6.1-sol").httpRequest(request)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(urlRequest.httpBody)) as? [String: Any])
         XCTAssertEqual(body["max_output_tokens"] as? Int, 1024)
+
+        // Claude also downgrades via lightweightThinking and uses 1024 title token cap.
+        settings.reasoningService = .anthropic; settings.anthropicModel = "claude-opus-5-5"; settings.analysisThinking = .xhigh
+        let lightClaude = AppCoordinator.lightweightThinking(settings)
+        XCTAssertEqual(lightClaude.analysisThinking, .low, "Claude has no off switch: downgrade to low")
+        XCTAssertEqual(lightClaude.anthropicModel, "claude-opus-5-5", "only thinking changes")
+        let claudeReq = try AnthropicMessagesProvider(key: "test", model: "claude-opus-5-5", effort: lightClaude.anthropicEffort).httpRequest(request)
+        let claudeBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(claudeReq.httpBody)) as? [String: Any])
+        XCTAssertEqual(claudeBody["max_tokens"] as? Int, 1024)
+        XCTAssertEqual((claudeBody["output_config"] as? [String: String])?["effort"], "low")
     }
 
     @MainActor func testNamingKeepsPairedAnswersAndEvidenceWithoutChangingHistory() throws {

@@ -3,6 +3,7 @@ import Foundation
 /// Per-model wire format for optional thinking / reasoning parameters.
 enum ThinkingWireStyle: Equatable {
     case responsesEffort
+    case anthropicAdaptive
     case deepSeekToggleAndEffort
     case qwenToggleAndEffort
     case glmToggleAndEffort
@@ -49,6 +50,15 @@ enum AnalysisModelCatalog {
         .init(id: "gpt-6.1-terra", name: "GPT-6.1 Terra", service: .separateOpenAI,
               modes: [.disabled, .low, .medium, .high, .xhigh, .max], recommendedThinking: .disabled,
               processingModes: [.standard, .fast], wireStyle: .responsesEffort, thinkingAliases: [:]),
+        .init(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", service: .anthropic,
+              modes: [.low, .medium, .high, .xhigh], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh]),
+        .init(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", service: .anthropic,
+              modes: [.low, .medium, .high, .xhigh], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh]),
+        .init(id: "claude-opus-5-5", name: "Claude Opus 5.5", service: .anthropic,
+              modes: [.low, .medium, .high, .xhigh], recommendedThinking: .medium,
+              processingModes: [.standard], wireStyle: .anthropicAdaptive, thinkingAliases: [.max: .xhigh]),
         .init(id: "deepseek-flash", name: "DeepSeek V4.1 Flash 1017", service: .deepSeek,
               modes: [.disabled, .low, .high, .max], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .deepSeekToggleAndEffort,
@@ -95,6 +105,7 @@ enum AnalysisModelCatalog {
     static func recommended(for service: ReasoningService) -> AnalysisModel? {
         switch service {
         case .sharedOpenAI, .separateOpenAI: return model("gpt-6-sol", service: service)
+        case .anthropic: return model("claude-sonnet-5-5", service: service)
         case .glm: return model("glm-5.3-flashx", service: service)
         default: return models(for: service).first
         }
@@ -116,6 +127,7 @@ enum AnalysisModelCatalog {
         let text: (String, String)
         switch service {
         case .sharedOpenAI, .separateOpenAI: text = ("Balanced capability and speed at a low cost, for quick questions and everyday meetings.", "综合能力与速度均衡，成本较低，适合快速问答及日常会议。")
+        case .anthropic: text = ("Direct Anthropic Messages API with adaptive thinking; transcripts and retrieved excerpts are sent to Anthropic.", "直连 Anthropic 原生 Messages 接口与自适应思考；发送的转写和检索片段将由 Anthropic 处理。")
         case .deepSeek: text = ("Fast, cost-conscious answers for conversations primarily in Chinese.", "擅长中文对话，输出速度快，适合以中文为主的面试和会议。")
         case .qwen: text = ("Balanced speed, Chinese-language ability and cost for everyday exchanges.", "适合中英文问答与日常交流，兼顾响应速度、中文能力和成本。")
         case .glm: text = ("Faster output than Flash, at a higher price, for longer live answers.", "比普通 Flash 输出更快、价格更高，适合实时生成较长回答。")
@@ -128,6 +140,7 @@ enum AnalysisModelCatalog {
         let text: (String, String)
         switch service {
         case .sharedOpenAI, .separateOpenAI: text = ("Technical quality · Responsive", "技术质量 · 速度兼顾")
+        case .anthropic: text = ("High answer quality · Adaptive thinking", "高回答质量 · 自适应思考")
         case .deepSeek: text = ("Chinese-friendly · Low cost", "中文友好 · 低成本")
         case .qwen: text = ("Chinese-friendly · Balanced", "中文友好 · 稳定均衡")
         case .glm: text = ("Fast output · Live conversations", "高速输出 · 实时优先")
@@ -164,6 +177,7 @@ extension AppSettings {
         get {
             switch reasoningService {
             case .sharedOpenAI, .separateOpenAI: return AnalysisModelCatalog.normalized(reasoningEffort, model: analysisModel, service: reasoningService)
+            case .anthropic: return AnalysisModelCatalog.normalized(anthropicEffort, model: analysisModel, service: reasoningService)
             case .deepSeek: return AnalysisModelCatalog.normalized(deepSeekEffort, model: analysisModel, service: reasoningService)
             case .qwen, .glm, .kimi: return reasoningService.normalizedThinking(presetConnection!.thinking, model: analysisModel)
             case .compatible: return .modelDefault
@@ -173,6 +187,7 @@ extension AppSettings {
             let mode = AnalysisModelCatalog.normalized(newValue, model: analysisModel, service: reasoningService)
             switch reasoningService {
             case .sharedOpenAI, .separateOpenAI: reasoningEffort = mode == .modelDefault ? "" : mode.referenceKey
+            case .anthropic: anthropicEffort = mode == .modelDefault ? "" : mode.referenceKey
             case .deepSeek: deepSeekEffort = mode == .modelDefault ? "" : mode.referenceKey
             case .qwen, .glm, .kimi: presetConnection?.thinking = mode
             case .compatible: break
@@ -205,6 +220,7 @@ extension AppSettings {
     var analysisStandardRoute: String? {
         switch reasoningService {
         case .sharedOpenAI, .separateOpenAI: return "openai"
+        case .anthropic: return "anthropic"
         case .deepSeek: return "deepseek"
         case .compatible: return nil
         case .qwen, .glm, .kimi:

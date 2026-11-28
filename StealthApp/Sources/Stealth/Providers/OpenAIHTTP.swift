@@ -30,7 +30,8 @@ struct URLSessionTransport: HTTPTransport {
                             errorData.append(byte)
                             if errorData.count >= maxJSONBodyBytes { break }
                         }
-                        try OpenAIHTTP.check(status, data: errorData)
+                        let requestID = httpResponse?.value(forHTTPHeaderField: "request-id") ?? httpResponse?.value(forHTTPHeaderField: "x-request-id")
+                        try OpenAIHTTP.check(status, data: errorData, requestID: requestID)
                     }
                     if OpenAIHTTP.isJSONContentType(httpResponse?.value(forHTTPHeaderField: "Content-Type")) {
                         var jsonData = Data()
@@ -79,8 +80,8 @@ enum OpenAIHTTP {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
-    static func check(_ status: Int, data: Data? = nil) throws {
-        guard (200..<300).contains(status) else { throw ServiceHTTPFailure(status: status, data: data) }
+    static func check(_ status: Int, data: Data? = nil, requestID: String? = nil) throws {
+        guard (200..<300).contains(status) else { throw ServiceHTTPFailure(status: status, data: data, requestID: requestID) }
     }
     static func checkJSONErrorBody(_ data: Data) throws {
         let payload = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data

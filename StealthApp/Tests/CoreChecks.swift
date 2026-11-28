@@ -1071,10 +1071,22 @@ enum CoreChecks {
             #"data: {"choices":[{"index":0,"delta":{"content":"42 毫秒 [S1]"},"finish_reason":null}]}"#, "",
             #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#, "", "data: [DONE]", ""
         ]
+        let anthropicEvents = [
+            "event: message_start",
+            #"data: {"type":"message_start","message":{"id":"msg_core_01"}}"#, "",
+            "event: content_block_delta",
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"private-reasoning-fixture"}}"#, "",
+            "event: content_block_delta",
+            #"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"42 毫秒 [S1]"}}"#, "",
+            "event: message_delta",
+            #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#, "",
+            "event: message_stop",
+            #"data: {"type":"message_stop"}"#, ""
+        ]
         for service in ReasoningService.allCases {
             var settings = AppSettings(); settings.reasoningService = service
             settings.compatibleBaseURL = "https://analysis.example/v1"; settings.compatibleModel = "fixture-model"
-            let wire = service == .sharedOpenAI || service == .separateOpenAI ? events : chatEvents
+            let wire = service == .sharedOpenAI || service == .separateOpenAI ? events : (service == .anthropic ? anthropicEvents : chatEvents)
             let recorder = RecordingTransport(events: wire)
             let provider = try ReasoningProviderFactory.make(settings: settings, liveKey: "live-fixture-only", analysisKey: "analysis-fixture-only", transport: recorder)
             var output = ""
@@ -1087,7 +1099,11 @@ enum CoreChecks {
             if service != .sharedOpenAI && service != .separateOpenAI {
                 try expect(output == "42 毫秒 [S1]" && !output.contains("private-reasoning"), "final text/source corrupted or reasoning leaked")
                 try expect((body["messages"] as? [[String: String]])?.last?["content"]?.contains("[S1]") == true, "evidence omitted")
-                try expect((body["thinking"] != nil) == (service == .deepSeek || service == .kimi || service == .glm), "vendor options leaked to custom service")
+                try expect((body["thinking"] != nil) == (service == .anthropic || service == .deepSeek || service == .kimi || service == .glm), "vendor options leaked to custom service")
+                if service == .anthropic {
+                    try expect(request.value(forHTTPHeaderField: "anthropic-version") == AnthropicMessagesProvider.apiVersion, "anthropic-version header missing")
+                    try expect((body["output_config"] as? [String: String])?["effort"] == "low", "Anthropic effort missing")
+                }
             } else {
                 try expect(body["store"] as? Bool == false, "OpenAI storage contract changed")
                 try expect(request.url?.path == "/v1/responses" && body["model"] as? String == "gpt-6-sol", "new default not routed through Responses")
