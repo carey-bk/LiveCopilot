@@ -281,6 +281,8 @@ enum AnalysisPerformance {
                 "zai-org/glm-5.3-flash": ("0.8–2.0", "70–130"),
                 "qwen/qwen3.8-27b": ("0.6–1.5", "70–130"),
                 "qwen/qwen3.6-35b-a3b": ("0.5–1.3", "85–160"),
+                "qwen/qwen3.5-397b-a17b": ("1.0–2.2", "55–100"),
+                "qwen/qwen3.5-122b-a10b": ("0.8–1.8", "65–120"),
                 "minimaxai/minimax-h3": ("0.8–1.8", "70–130"),
                 "tencent/hy4-preview": ("0.8–2.0", "65–120"),
                 "meituan-longcat/longcat-2.0": ("0.7–1.6", "75–140"),

@@ -735,6 +735,8 @@ extension AnalysisSelectionTests {
             (.siliconFlow, "zai-org/GLM-5.3-Flash", [.modelDefault]),
             (.siliconFlow, "Qwen/Qwen3.8-27B", [.modelDefault]),
             (.siliconFlow, "Qwen/Qwen3.6-35B-A3B", [.modelDefault]),
+            (.siliconFlow, "Qwen/Qwen3.5-397B-A17B", [.modelDefault]),
+            (.siliconFlow, "Qwen/Qwen3.5-122B-A10B", [.modelDefault]),
             (.siliconFlow, "MiniMaxAI/MiniMax-H3", [.modelDefault]),
             (.siliconFlow, "tencent/Hy4-preview", [.modelDefault]),
             (.siliconFlow, "meituan-longcat/LongCat-2.0", [.modelDefault]),
