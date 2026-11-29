@@ -735,9 +735,6 @@ extension AnalysisSelectionTests {
             (.siliconFlow, "zai-org/GLM-5.3-Flash", [.modelDefault]),
             (.siliconFlow, "Qwen/Qwen3.8-27B", [.modelDefault]),
             (.siliconFlow, "Qwen/Qwen3.6-35B-A3B", [.modelDefault]),
-            (.siliconFlow, "Qwen/Qwen3.5-397B-A17B", [.modelDefault]),
-            (.siliconFlow, "Qwen/Qwen3.5-122B-A10B", [.modelDefault]),
-            (.siliconFlow, "MiniMaxAI/MiniMax-H3", [.modelDefault]),
             (.siliconFlow, "tencent/Hy4-preview", [.modelDefault]),
             (.siliconFlow, "meituan-longcat/LongCat-2.0", [.modelDefault]),
             (.siliconFlow, "deepseek-ai/DeepSeek-V3.2", [.modelDefault]),
@@ -1529,6 +1526,23 @@ extension AnalysisSelectionTests {
         XCTAssertEqual(roundTripped.geminiConnection.model, "gemini-4-neon")
         XCTAssertEqual(roundTripped.volcengineConnection.model, "ep-20261129-xyz")
         XCTAssertEqual(roundTripped.ollamaConnection.baseURL, "http://127.0.0.1:11434/v1")
+
+        // 7. Every non-discouraged catalog model on its default route has both speed/TTFT data and price (except local Ollama).
+        for model in AnalysisModelCatalog.models where !model.notSuitableForRealTime {
+            var s = AppSettings()
+            s.selectAnalysisService(model.service)
+            s.selectAnalysisModel(model.id)
+            s.analysisThinking = model.recommendedThinking
+            s.analysisProcessing = AnalysisModelCatalog.recommendedProcessing(for: model.service)
+            if AnalysisPerformance.isDiscouragedForRealTime(s) { continue }
+            if model.service != .ollama {
+                let hasMetrics = AnalysisConfigurations.selection(s) != nil ||
+                    AnalysisPerformance.selection(s).matchingSample != nil ||
+                    AnalysisPerformance.estimatedRange(s) != nil
+                XCTAssertTrue(hasMetrics, "Missing TTFT/speed data for \(model.service.rawValue)/\(model.id)")
+                XCTAssertNotNil(AnalysisPricing.display(s), "Missing price for \(model.service.rawValue)/\(model.id)")
+            }
+        }
     }
 
     /// Opt-in Batch 3/4 audit renderer: captures the "Analysis & Answers" Settings page and Onboarding

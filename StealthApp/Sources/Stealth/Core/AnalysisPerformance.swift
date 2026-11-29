@@ -275,15 +275,18 @@ enum AnalysisPerformance {
                          sourceURL: "https://www.volcengine.com/docs/82379/1330626", date: "2026-11-29",
                          basisEN: "Estimated range for Volcengine Ark Beijing region; custom ep-xxxxxxxx endpoints vary by model.",
                          basisZH: "火山方舟（北京地域）参考估算区间；自定义接入点（ep-xxxxxxxx）速度取决于绑定模型。")
+        case .kimi:
+            guard modelKey == "kimi-k3.1-pro-highspeed", settings.analysisThinking == .low else { return nil }
+            return .init(ttft: "0.8–1.8", speed: "65–115", source: "Moonshot AI",
+                         sourceURL: "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart", date: "2026-11-29",
+                         basisEN: "Estimated range from Moonshot's 2–3x Highspeed spec over first-party K3.1 Pro; not a local measurement.",
+                         basisZH: "基于 Moonshot 官方 Highspeed（标准版 2–3x 速度）说明推算的参考区间，非本机实测。")
         case .siliconFlow:
             let map: [String: (String, String)] = [
                 "deepseek-ai/deepseek-v4.1-flash": ("0.8–1.8", "80–150"),
                 "zai-org/glm-5.3-flash": ("0.8–2.0", "70–130"),
                 "qwen/qwen3.8-27b": ("0.6–1.5", "70–130"),
                 "qwen/qwen3.6-35b-a3b": ("0.5–1.3", "85–160"),
-                "qwen/qwen3.5-397b-a17b": ("1.0–2.2", "55–100"),
-                "qwen/qwen3.5-122b-a10b": ("0.8–1.8", "65–120"),
-                "minimaxai/minimax-h3": ("0.8–1.8", "70–130"),
                 "tencent/hy4-preview": ("0.8–2.0", "65–120"),
                 "meituan-longcat/longcat-2.0": ("0.7–1.6", "75–140"),
                 "deepseek-ai/deepseek-v3.2": ("1.0–2.2", "50–100"),

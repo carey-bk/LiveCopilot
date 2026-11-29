@@ -367,7 +367,15 @@ enum AnalysisPricing {
         quote("Pro/moonshotai/Kimi-K2.6", "siliconflow", .cny, 6.50, 27.00, checkedAt: "2026-11-29",
               "https://cloud.siliconflow.cn/models",
               "SiliconFlow Pro hosted reference rate.",
-              "硅基流动 Pro 通道参考价。")
+              "硅基流动 Pro 通道参考价。"),
+        quote("tencent/Hy4-preview", "siliconflow", .cny, 6.00, 18.00, checkedAt: "2026-11-29",
+              "https://cloud.siliconflow.cn/models",
+              "SiliconFlow standard uncached rate. Cached input ¥0.30/1M.",
+              "硅基流动标准未缓存价；缓存命中输入 ¥0.30 / 百万 Token。"),
+        quote("meituan-longcat/LongCat-2.0", "siliconflow", .cny, 5.00, 20.00, checkedAt: "2026-11-29",
+              "https://cloud.siliconflow.cn/models",
+              "SiliconFlow standard uncached rate. Cached input ¥0.10/1M.",
+              "硅基流动标准未缓存价；缓存命中输入 ¥0.10 / 百万 Token。")
     ]
 
     static func display(_ settings: AppSettings) -> AnalysisPriceDisplay? {
