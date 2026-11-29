@@ -63,6 +63,10 @@ struct AnalysisMetrics: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 sourceAttribution
+                    .help(caveat)
+                Image(systemName: "info.circle").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    .help(caveat)
+                    .accessibilityLabel(caveat)
                 Spacer(minLength: 8)
                 Button(b("Sources & pricing details", "数据与计费说明")) { showDetails = true }
                     .buttonStyle(.plain).foregroundStyle(LC.accent).fixedSize()
@@ -73,7 +77,17 @@ struct AnalysisMetrics: View {
                 Text(peakNote)
                     .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text(isEstimate
+            if settings.analysisModel == "kimi-k2.6", settings.analysisThinking == .enabled, let seconds = sample?.firstAnswerSeconds {
+                Text(b("Historical AA workload: first visible answer ≈ \(String(format: "%.2f", seconds)) s with thinking on; a benchmark reference, not a guaranteed wait.",
+                       "AA 历史测试中，开启思考的首个可见回答约 \(String(format: "%.2f", seconds)) 秒；仅代表该测试口径，不是固定等待时间。"))
+                    .font(.system(size: 11)).foregroundStyle(LC.warning).fixedSize(horizontal: false, vertical: true)
+            }
+        }.accessibilityIdentifier("analysis-performance")
+    }
+    /// How to read the numbers. Kept out of the card body (hover the source line, or open the
+    /// details) so the figures stay the focus; the details popover repeats it in full.
+    private var caveat: String {
+            isEstimate
                  ? (settings.isOpenAIAnalysis
                     ? b("Estimated range derived from the Standard public snapshot, not a measurement. Actual speed depends on network, region, load and request length.",
                         "以上为基于 Standard 公开快照推算的加速档位估算区间，非实测；实际速度受网络、地区、负载及请求长度影响。")
@@ -83,14 +97,7 @@ struct AnalysisMetrics: View {
                  ? b("With thinking on in open-source models, the visible answer may arrive much later than the first token. Public snapshot only; actual speed depends on network, region, load and request content.",
                      "开源模型开启思考后，回答文字可能明显晚于首 Token；以上为公开快照参考（非本机实测），实际速度受网络、地区、负载及请求内容影响。")
                  : b("Public snapshot for reference only, not a local measurement. Actual speed depends on network, region, load and request length.",
-                     "以上为公开快照参考，非本机实测；实际速度受网络、地区、负载及请求长度影响。"))
-                .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if settings.analysisModel == "kimi-k2.6", settings.analysisThinking == .enabled, let seconds = sample?.firstAnswerSeconds {
-                Text(b("Historical AA workload: first visible answer ≈ \(String(format: "%.2f", seconds)) s with thinking on; a benchmark reference, not a guaranteed wait.",
-                       "AA 历史测试中，开启思考的首个可见回答约 \(String(format: "%.2f", seconds)) 秒；仅代表该测试口径，不是固定等待时间。"))
-                    .font(.system(size: 11)).foregroundStyle(LC.warning).fixedSize(horizontal: false, vertical: true)
-            }
-        }.accessibilityIdentifier("analysis-performance")
+                     "以上为公开快照参考，非本机实测；实际速度受网络、地区、负载及请求长度影响。")
     }
     /// Equal-width 3-column layout that balances both min (860 pt) and wide (1080 pt) Settings windows.
     private var metricsRow: some View {
@@ -217,14 +224,15 @@ struct AnalysisMetrics: View {
         }
     }
     private func priceValue(_ title: String, amount: Double, currency: AnalysisCurrency) -> some View {
-        HStack(alignment: .lastTextBaseline, spacing: 4) {
-            Text(title).font(.system(size: 11, weight: .medium))
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
             StaggeredBlurNumber(String(format: "%.2f", amount), prefix: currency.symbol, size: 17, integerPlaces: 2, leadingAligned: true, compactWidth: true)
         }.accessibilityElement(children: .combine)
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(b("Reference data", "参考数据")).font(.headline)
+            Text(caveat).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text((OnboardingAnalysisChoice.displayName(settings) ?? settings.analysisModel) + " · " + settings.analysisThinking.displayName(settings.language))
             if let reference {
                 Text(reference.source + " · " + reference.date)

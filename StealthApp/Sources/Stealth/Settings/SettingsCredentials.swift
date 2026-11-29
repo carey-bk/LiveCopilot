@@ -247,7 +247,24 @@ struct CredentialEditor: View {
     }
     private var fields: some View {
             VStack(alignment: .leading, spacing: onboarding ? 10 : 14) {
-                if !onboarding {
+                if analysisLayout && coordinator.settings.isOpenAIAnalysis { keySourcePicker }
+                if !onboarding && statusBesideButtons {
+                    // Status on the left, actions on the right; the actions drop below as a group
+                    // when the card is too narrow, instead of the row breaking apart.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 16) {
+                            CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 10) { actionButtons }
+                                .buttonStyle(.bordered).lineLimit(1).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 14) {
+                            CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout)
+                            HStack(spacing: 10) { actionButtons }
+                                .buttonStyle(.bordered).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } else if !onboarding {
                     CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout)
                     if editing || (!available && !needsAuthorization) {
                         SecureField(t(available ? "Enter a replacement key" : "Enter a key to save in Keychain"), text: $value)
@@ -286,7 +303,7 @@ struct CredentialEditor: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                } else {
+                } else if !statusBesideButtons {
                     HStack(spacing: 10) { actionButtons }
                     .buttonStyle(.bordered)
                     .lineLimit(1)
@@ -341,6 +358,34 @@ struct CredentialEditor: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
+    }
+    /// Settings › Analysis & answers with a saved key and no key being typed: one status + actions row.
+    private var statusBesideButtons: Bool {
+        analysisLayout && !onboarding && !editing && (available || needsAuthorization)
+    }
+    /// OpenAI answers can reuse the speech recognition key. Shown as the key's source, beside the
+    /// key, with the reason when sharing is not possible (instead of a greyed-out checkbox).
+    private var keySourcePicker: some View {
+        let lang = coordinator.settings.language
+        let shared = coordinator.settings.reasoningService == .sharedOpenAI
+        return HStack(alignment: .center, spacing: 10) {
+            Text(ServiceGuide.text("Key source", "密钥来源", lang)).foregroundStyle(.secondary).fixedSize()
+            Picker(ServiceGuide.text("Key source", "密钥来源", lang), selection: Binding(
+                get: { shared },
+                set: { coordinator.settings.selectAnalysisService($0 && coordinator.hasAPIKey ? .sharedOpenAI : .separateOpenAI) })) {
+                Text(ServiceGuide.text("Separate key", "单独密钥", lang)).tag(false)
+                Text(ServiceGuide.text("Speech recognition key", "与语音识别共用", lang)).tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .disabled(!coordinator.hasAPIKey && !shared)
+            .accessibilityIdentifier("analysis-share-openai-key")
+            if !coordinator.hasAPIKey {
+                Text(ServiceGuide.text("Speech recognition has no OpenAI key to share.", "语音识别未配置 OpenAI 密钥，暂不能共用。", lang))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
     }
     @ViewBuilder private var actionButtons: some View { actionButtons(showInlineFeedback: true) }
     @ViewBuilder private func actionButtons(showInlineFeedback: Bool) -> some View {
