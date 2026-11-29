@@ -5,7 +5,7 @@ extension ReasoningService {
         switch self {
         case .sharedOpenAI, .separateOpenAI: return "OpenAI"
         case .anthropic: return "Anthropic"
-        case .gemini: return "Google Gemini"
+        case .gemini: return "Gemini"
         case .deepSeek: return "DeepSeek"
         case .qwen: return "Qwen"
         case .glm: return "GLM"

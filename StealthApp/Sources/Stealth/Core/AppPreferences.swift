@@ -85,7 +85,7 @@ enum ReasoningService: String, Codable, CaseIterable, Identifiable {
         case .sharedOpenAI: return "Use Live service's OpenAI"
         case .separateOpenAI: return "OpenAI · separate key"
         case .anthropic: return "Anthropic"
-        case .gemini: return "Google · Gemini"
+        case .gemini: return "Gemini"
         case .deepSeek: return "DeepSeek"
         case .qwen: return "Qwen"
         case .glm: return "GLM · Zhipu"
