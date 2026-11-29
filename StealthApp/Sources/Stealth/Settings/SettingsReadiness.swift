@@ -96,16 +96,24 @@ struct SettingsReadiness: Equatable {
     }
 
     private static func answers(_ i: Inputs, _ b: (String, String) -> String) -> State {
+        if !i.reasoningService.requiresAPIKey { return .ready }
         let ready = i.reasoningService == .sharedOpenAI ? i.hasOpenAIKey : i.hasAnalysisKey
         guard !ready else { return .ready }
         switch i.reasoningService {
         case .sharedOpenAI, .separateOpenAI: return .needsSetup(b("No OpenAI key saved", "尚未保存 OpenAI 密钥"))
         case .anthropic: return .needsSetup(b("No Anthropic key saved", "尚未保存 Anthropic 密钥"))
+        case .gemini: return .needsSetup(b("No Gemini key saved", "尚未保存 Gemini 密钥"))
         case .compatible: return .needsSetup(b("No key saved for the custom service", "自定义接口尚未保存密钥"))
         case .deepSeek: return .needsSetup(b("No DeepSeek key saved", "尚未保存 DeepSeek 密钥"))
         case .qwen: return .needsSetup(b("No Qwen key saved", "尚未保存 Qwen 密钥"))
         case .glm: return .needsSetup(b("No GLM key saved", "尚未保存 GLM 密钥"))
         case .kimi: return .needsSetup(b("No Kimi key saved", "尚未保存 Kimi 密钥"))
+        case .volcengine: return .needsSetup(b("No Volcengine Ark key saved", "尚未保存火山引擎方舟密钥"))
+        case .openRouter: return .needsSetup(b("No OpenRouter key saved", "尚未保存 OpenRouter 密钥"))
+        case .groq: return .needsSetup(b("No Groq key saved", "尚未保存 Groq 密钥"))
+        case .cerebras: return .needsSetup(b("No Cerebras key saved", "尚未保存 Cerebras 密钥"))
+        case .siliconFlow: return .needsSetup(b("No SiliconFlow key saved", "尚未保存硅基流动密钥"))
+        case .ollama: return .ready
         }
     }
 

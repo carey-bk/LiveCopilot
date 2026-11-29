@@ -244,7 +244,7 @@ final class AnalysisSelectionTests: XCTestCase {
         for model in AnalysisModelCatalog.models {
             let simple = model.modes.filter { !$0.isAdvanced }
             let advanced = model.modes.filter(\.isAdvanced)
-            XCTAssertTrue(simple.allSatisfy { [.disabled, .low, .enabled].contains($0) })
+            XCTAssertTrue(simple.allSatisfy { [.modelDefault, .disabled, .low, .enabled].contains($0) })
             XCTAssertTrue(advanced.allSatisfy { [.medium, .high, .xhigh, .max].contains($0) })
             XCTAssertEqual(Set(simple + advanced), Set(model.modes))
         }
@@ -710,7 +710,33 @@ extension AnalysisSelectionTests {
             (.kimi, "kimi-k3.1-pro-highspeed", [.low, .high, .max]),
             (.kimi, "kimi-k3.1-pro", [.low, .high, .max]),
             (.kimi, "kimi-k3", [.low, .high, .max]),
-            (.kimi, "kimi-k2.6", [.disabled, .enabled])
+            (.kimi, "kimi-k2.6", [.disabled, .enabled]),
+            (.gemini, "gemini-4-hydrogen", [.low, .medium, .high, .xhigh]),
+            (.gemini, "gemini-3.5-flash-lite", [.low, .medium, .high]),
+            (.gemini, "gemini-3.1-flash-lite", [.low, .medium, .high]),
+            (.gemini, "gemini-4-neon", [.low, .medium, .high, .xhigh]),
+            (.volcengine, "doubao-seed-2.1-turbo", [.modelDefault]),
+            (.volcengine, "doubao-seed-2.1-lite", [.modelDefault]),
+            (.volcengine, "doubao-seed-2.1-pro", [.modelDefault]),
+            (.volcengine, "doubao-seed-2-0-lite", [.modelDefault]),
+            (.openRouter, "google/gemini-3.1-flash-lite", [.modelDefault]),
+            (.openRouter, "openai/gpt-6-sol", [.modelDefault]),
+            (.openRouter, "anthropic/claude-sonnet-5.5", [.modelDefault]),
+            (.openRouter, "deepseek/deepseek-v4.1-flash", [.modelDefault]),
+            (.groq, "openai/gpt-oss-120b", [.low, .medium, .high]),
+            (.groq, "qwen/qwen3.8-27b", [.modelDefault]),
+            (.groq, "llama-3.3-70b-versatile", [.modelDefault]),
+            (.groq, "openai/gpt-oss-20b", [.low, .medium, .high]),
+            (.cerebras, "gpt-oss-120b", [.low, .medium, .high]),
+            (.cerebras, "qwen-3.8-27b", [.modelDefault]),
+            (.cerebras, "llama-3.3-70b", [.modelDefault]),
+            (.siliconFlow, "deepseek-ai/DeepSeek-V4.1-Flash", [.modelDefault]),
+            (.siliconFlow, "Qwen/Qwen3-32B", [.modelDefault]),
+            (.siliconFlow, "Qwen/Qwen3.5-27B", [.modelDefault]),
+            (.siliconFlow, "deepseek-ai/DeepSeek-V3.2", [.modelDefault]),
+            (.ollama, "qwen3:8b", [.modelDefault]),
+            (.ollama, "llama3.2:latest", [.modelDefault]),
+            (.ollama, "deepseek-r1:8b", [.modelDefault])
         ]
         XCTAssertEqual(AnalysisModelCatalog.models.count, expected.count)
         let answer = AnswerRequest(query: .formulate(question: "A synthetic test?", context: ""), conversation: "", scenario: .interview, sources: [])
@@ -749,8 +775,9 @@ extension AnalysisSelectionTests {
                     if service == .qwen {
                         XCTAssertEqual(body["enable_thinking"] as? Bool, mode != .disabled)
                         XCTAssertNil(body["thinking"])
-                    } else if ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"].contains(model) {
-                        XCTAssertNil(body["thinking"], "\(model) must not receive legacy K2 thinking toggle")
+                    } else if ["kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"].contains(model) ||
+                                [.gemini, .openRouter, .groq, .cerebras, .volcengine, .siliconFlow, .ollama].contains(service) {
+                        XCTAssertNil(body["thinking"], "\(model) must not receive legacy thinking toggle")
                         XCTAssertNil(body["enable_thinking"])
                     } else {
                         XCTAssertEqual((body["thinking"] as? [String: String])?["type"], mode == .disabled ? "disabled" : "enabled")
@@ -1413,6 +1440,85 @@ extension AnalysisSelectionTests {
         // Non-deprecated models are untouched.
         kimi.migrateDeprecatedAnalysisModel()
         XCTAssertEqual(kimi.analysisModel, "kimi-k3.1-pro-highspeed")
+    }
+
+    func testSevenNewProvidersEndpointsHeadersKeylessOllamaAndModelDiscovery() async throws {
+        let answer = AnswerRequest(query: .formulate(question: "Synthetic check", context: ""), conversation: "", scenario: .interview, sources: [])
+
+        // 1. URL joining for all 7 new providers.
+        let expectedURLs: [(ReasoningService, String)] = [
+            (.gemini, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+            (.openRouter, "https://openrouter.ai/api/v1/chat/completions"),
+            (.groq, "https://api.groq.com/openai/v1/chat/completions"),
+            (.cerebras, "https://api.cerebras.ai/v1/chat/completions"),
+            (.ollama, "http://localhost:11434/v1/chat/completions"),
+            (.volcengine, "https://ark.cn-beijing.volces.com/api/v3/chat/completions"),
+            (.siliconFlow, "https://api.siliconflow.cn/v1/chat/completions")
+        ]
+        for (service, expectedURL) in expectedURLs {
+            var settings = AppSettings()
+            settings.selectRecommendedAnalysisService(service)
+            let provider = try XCTUnwrap(ReasoningProviderFactory.make(settings: settings, liveKey: nil, analysisKey: service == .ollama ? nil : "fixture-key") as? ChatCompletionsProvider)
+            let request = try provider.httpRequest(answer)
+            XCTAssertEqual(request.url?.absoluteString, expectedURL, service.rawValue)
+            if service == .openRouter {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "HTTP-Referer"), ChatCompletionsProvider.openRouterReferer)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Title"), ChatCompletionsProvider.openRouterTitle)
+            } else {
+                XCTAssertNil(request.value(forHTTPHeaderField: "HTTP-Referer"))
+                XCTAssertNil(request.value(forHTTPHeaderField: "X-Title"))
+            }
+            if service == .ollama {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer ollama")
+            } else {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-key")
+            }
+        }
+
+        // 2. Gemini OpenAI-compatible wire filtering: reasoning_effort only, never thinking/enable_thinking/none.
+        var gemini = AppSettings()
+        gemini.selectRecommendedAnalysisService(.gemini)
+        gemini.analysisThinking = .disabled // Must clamp to .low (Gemini 3/4 cannot disable thinking).
+        XCTAssertEqual(gemini.analysisThinking, .low)
+        let geminiProvider = try XCTUnwrap(ReasoningProviderFactory.make(settings: gemini, liveKey: nil, analysisKey: "gem-key") as? ChatCompletionsProvider)
+        let geminiBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(geminiProvider.httpRequest(answer).httpBody)) as? [String: Any])
+        XCTAssertEqual(geminiBody["reasoning_effort"] as? String, "low")
+        XCTAssertNil(geminiBody["thinking"])
+        XCTAssertNil(geminiBody["enable_thinking"])
+
+        // 3. Ollama allows localhost/LAN HTTP, rejects remote HTTP, and works without a saved key.
+        var ollama = AppSettings()
+        ollama.selectRecommendedAnalysisService(.ollama)
+        ollama.ollamaConnection.baseURL = "http://192.168.1.50:11434/v1"
+        XCTAssertEqual(try ollama.ollamaConnection.endpoint(allowInsecureLocal: true).absoluteString, "http://192.168.1.50:11434/v1/chat/completions")
+        ollama.ollamaConnection.baseURL = "http://example.com/v1"
+        XCTAssertThrowsError(try ollama.ollamaConnection.endpoint(allowInsecureLocal: true))
+
+        // 4. Volcengine Ark supports custom ep-xxxxxxxx endpoint IDs without injecting unknown reasoning params.
+        var ark = AppSettings()
+        ark.selectRecommendedAnalysisService(.volcengine)
+        ark.selectAnalysisModel("ep-20261129-abcde")
+        let arkProvider = try XCTUnwrap(ReasoningProviderFactory.make(settings: ark, liveKey: nil, analysisKey: "ark-key") as? ChatCompletionsProvider)
+        let arkBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(arkProvider.httpRequest(answer).httpBody)) as? [String: Any])
+        XCTAssertEqual(arkBody["model"] as? String, "ep-20261129-abcde")
+        XCTAssertNil(arkBody["reasoning_effort"])
+        XCTAssertNil(arkBody["thinking"])
+
+        // 5. Model discovery parses both OpenAI /v1/models and Ollama /api/tags payloads.
+        let openAIModelsPayload = Data(#"{"data":[{"id":"google/gemini-3.1-flash-lite"},{"id":"openai/gpt-6-sol"}]}"#.utf8)
+        XCTAssertEqual(AnalysisModelDiscovery.parseModelIDs(from: openAIModelsPayload), ["google/gemini-3.1-flash-lite", "openai/gpt-6-sol"])
+        let ollamaTagsPayload = Data(#"{"models":[{"name":"qwen3:8b"},{"name":"llama3.2:latest"}]}"#.utf8)
+        XCTAssertEqual(AnalysisModelDiscovery.parseModelIDs(from: ollamaTagsPayload), ["qwen3:8b", "llama3.2:latest"])
+
+        // 6. All 7 new providers persist and decode cleanly alongside legacy settings.
+        var saved = AppSettings()
+        saved.geminiConnection.model = "gemini-4-neon"
+        saved.volcengineConnection.model = "ep-20261129-xyz"
+        saved.ollamaConnection.baseURL = "http://127.0.0.1:11434/v1"
+        let roundTripped = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(roundTripped.geminiConnection.model, "gemini-4-neon")
+        XCTAssertEqual(roundTripped.volcengineConnection.model, "ep-20261129-xyz")
+        XCTAssertEqual(roundTripped.ollamaConnection.baseURL, "http://127.0.0.1:11434/v1")
     }
 
     /// Opt-in Batch 3/4 audit renderer: captures the "Analysis & Answers" Settings page and Onboarding

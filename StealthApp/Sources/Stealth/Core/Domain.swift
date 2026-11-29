@@ -66,6 +66,13 @@ struct AppSettings: Codable, Equatable {
     var qwenConnection = AnalysisConnection.qwen
     var glmConnection = AnalysisConnection.glm
     var kimiConnection = AnalysisConnection.kimi
+    var geminiConnection = AnalysisConnection.gemini
+    var openRouterConnection = AnalysisConnection.openRouter
+    var groqConnection = AnalysisConnection.groq
+    var cerebrasConnection = AnalysisConnection.cerebras
+    var ollamaConnection = AnalysisConnection.ollama
+    var volcengineConnection = AnalysisConnection.volcengine
+    var siliconFlowConnection = AnalysisConnection.siliconFlow
     var anthropicModel = AnalysisModelCatalog.recommended(for: .anthropic)!.id
     var anthropicEffort = "low"
     var deepSeekModel = AnalysisModelCatalog.recommended(for: .deepSeek)!.id
@@ -101,6 +108,7 @@ struct AppSettings: Codable, Equatable {
         case showMenuBarIcon
         case recapEnabled, followUpEnabled
         case transcriptFontSize, transcriptExpandedLines, answerFontSize, qwenConnection, glmConnection, kimiConnection
+        case geminiConnection, openRouterConnection, groqConnection, cerebrasConnection, ollamaConnection, volcengineConnection, siliconFlowConnection
         case listeningService, liveSpeechLanguage, appleSpeechLanguage, embeddingService, overlayAutoHeight, overlayEdgeHide
         case liveModel, reasoningModel, embeddingModel, reasoningEffort, openAIProcessing, mode, scenario, automaticSuggestions, includeConversation, retrievalCount, language, background, excludeOverlayFromCapture, reasoningService, anthropicModel, anthropicEffort, deepSeekModel, deepSeekEffort, compatibleBaseURL, compatiblePath, compatibleModel
     }
@@ -160,6 +168,13 @@ struct AppSettings: Codable, Equatable {
         qwenConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .qwenConnection)) ?? qwenConnection
         glmConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .glmConnection)) ?? glmConnection
         kimiConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .kimiConnection)) ?? kimiConnection
+        geminiConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .geminiConnection)) ?? geminiConnection
+        openRouterConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .openRouterConnection)) ?? openRouterConnection
+        groqConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .groqConnection)) ?? groqConnection
+        cerebrasConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .cerebrasConnection)) ?? cerebrasConnection
+        ollamaConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .ollamaConnection)) ?? ollamaConnection
+        volcengineConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .volcengineConnection)) ?? volcengineConnection
+        siliconFlowConnection = (try? c.decodeIfPresent(AnalysisConnection.self, forKey: .siliconFlowConnection)) ?? siliconFlowConnection
         retrievalCount = min(8, max(3, retrievalCount))
     }
 

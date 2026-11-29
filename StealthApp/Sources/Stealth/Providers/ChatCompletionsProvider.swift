@@ -11,8 +11,20 @@ struct ChatCompletionsProvider: ReasoningProvider {
     var deepSeekEffort: String? = nil
     var transport: any HTTPTransport = URLSessionTransport()
 
+    static let openRouterReferer = "https://github.com/carey-bk/LiveCopilot"
+    static let openRouterTitle = "LiveCopilot"
+    static let ollamaPlaceholderKey = "ollama"
+
     func httpRequest(_ answer: AnswerRequest) throws -> URLRequest {
-        guard !key.isEmpty else { throw CopilotError.message("Configure the analysis service API key in Services.") }
+        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveKey: String
+        if !trimmedKey.isEmpty {
+            effectiveKey = trimmedKey
+        } else if !service.requiresAPIKey {
+            effectiveKey = Self.ollamaPlaceholderKey
+        } else {
+            throw CopilotError.message("Configure the analysis service API key in Services.")
+        }
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CopilotError.message("Enter an analysis model name in Services.") }
         var body: [String: Any] = ["model": model, "stream": true, "max_tokens": answer.sessionTitleInput == nil ? 4096 : 1024,
             "messages": [["role": "system", "content": answer.instructions], ["role": "user", "content": answer.input]]]
@@ -29,8 +41,12 @@ struct ChatCompletionsProvider: ReasoningProvider {
         }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"; request.timeoutInterval = 90
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(effectiveKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if service == .openRouter {
+            request.setValue(Self.openRouterReferer, forHTTPHeaderField: "HTTP-Referer")
+            request.setValue(Self.openRouterTitle, forHTTPHeaderField: "X-Title")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
@@ -45,9 +61,9 @@ struct ChatCompletionsProvider: ReasoningProvider {
             if let effort = mode.effort { body["reasoning_effort"] = effort }
         case .kimiToggleOnly:
             body["thinking"] = ["type": mode == .disabled ? "disabled" : "enabled"]
-        case .kimiEffortOnly:
+        case .kimiEffortOnly, .effortOnly:
             if let effort = mode.effort { body["reasoning_effort"] = effort }
-        case .responsesEffort, .anthropicAdaptive:
+        case .responsesEffort, .anthropicAdaptive, .none:
             break
         }
     }
@@ -110,8 +126,16 @@ struct ChatCompletionsProvider: ReasoningProvider {
 enum ReasoningProviderFactory {
     static func make(settings: AppSettings, liveKey: String?, analysisKey: String?, transport: any HTTPTransport = URLSessionTransport()) throws -> any ReasoningProvider {
         // A non-OpenAI service must never inherit the Live key.
-        let key = settings.reasoningService == .sharedOpenAI ? liveKey : analysisKey
-        guard let key, !key.isEmpty else { throw CopilotError.message("Configure the analysis service API key in Services.") }
+        let rawKey = settings.reasoningService == .sharedOpenAI ? liveKey : analysisKey
+        let trimmed = rawKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let key: String
+        if !trimmed.isEmpty {
+            key = trimmed
+        } else if !settings.reasoningService.requiresAPIKey {
+            key = ChatCompletionsProvider.ollamaPlaceholderKey
+        } else {
+            throw CopilotError.message("Configure the analysis service API key in Services.")
+        }
         switch settings.reasoningService {
         case .sharedOpenAI, .separateOpenAI:
             return OpenAIReasoningProvider(key: key, model: settings.reasoningModel, effort: settings.reasoningEffort, processing: settings.analysisProcessing, transport: transport)
@@ -119,12 +143,68 @@ enum ReasoningProviderFactory {
             return AnthropicMessagesProvider(key: key, model: settings.anthropicModel, effort: settings.anthropicEffort, transport: transport)
         case .deepSeek:
             return ChatCompletionsProvider(key: key, model: settings.deepSeekModel, endpoint: URL(string: "https://api.deepseek.com/chat/completions")!, deepSeekEffort: settings.deepSeekEffort, transport: transport)
-        case .qwen, .glm, .kimi:
+        case _ where settings.reasoningService.isPreset:
             let connection = settings.presetConnection!
-            return ChatCompletionsProvider(key: key, model: connection.model, endpoint: try connection.endpoint(),
+            return ChatCompletionsProvider(key: key, model: connection.model,
+                                           endpoint: try connection.endpoint(allowInsecureLocal: settings.reasoningService.allowsLocalHTTP),
                                            service: settings.reasoningService, thinking: connection.thinking, transport: transport)
         case .compatible:
             return ChatCompletionsProvider(key: key, model: settings.compatibleModel, endpoint: try settings.compatibleEndpoint(), transport: transport)
+        default:
+            return OpenAIReasoningProvider(key: key, model: settings.reasoningModel, effort: settings.reasoningEffort, processing: settings.analysisProcessing, transport: transport)
         }
+    }
+}
+
+/// Fetches available model IDs from OpenAI-compatible `/models` or Ollama `/api/tags`.
+enum AnalysisModelDiscovery {
+    static func fetchModels(service: ReasoningService, baseURL: String, key: String?, transport: any HTTPTransport = URLSessionTransport()) async throws -> [String] {
+        let urls = try ServiceEndpoint.modelDiscoveryEndpoints(baseURL: baseURL, service: service)
+        var lastError: Error?
+        for url in urls {
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 15
+            let trimmedKey = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmedKey.isEmpty {
+                request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+            } else if service == .ollama {
+                request.setValue("Bearer \(ChatCompletionsProvider.ollamaPlaceholderKey)", forHTTPHeaderField: "Authorization")
+            }
+            if service == .openRouter {
+                request.setValue(ChatCompletionsProvider.openRouterReferer, forHTTPHeaderField: "HTTP-Referer")
+                request.setValue(ChatCompletionsProvider.openRouterTitle, forHTTPHeaderField: "X-Title")
+            }
+            do {
+                let (data, status) = try await transport.data(for: request)
+                try OpenAIHTTP.check(status, data: data)
+                let ids = parseModelIDs(from: data)
+                if !ids.isEmpty || url == urls.last { return ids }
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? CopilotError.message("Unable to fetch model list from the endpoint.")
+    }
+
+    static func parseModelIDs(from data: Data) -> [String] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var seen = Set<String>()
+        var ids: [String] = []
+        if let items = object["data"] as? [[String: Any]] {
+            for item in items {
+                if let id = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, seen.insert(id).inserted {
+                    ids.append(id)
+                }
+            }
+        } else if let models = object["models"] as? [[String: Any]] {
+            for item in models {
+                if let name = ((item["name"] as? String) ?? (item["model"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !name.isEmpty, seen.insert(name).inserted {
+                    ids.append(name)
+                }
+            }
+        }
+        return ids
     }
 }

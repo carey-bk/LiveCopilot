@@ -5,10 +5,17 @@ extension ReasoningService {
         switch self {
         case .sharedOpenAI, .separateOpenAI: return "OpenAI"
         case .anthropic: return "Anthropic"
+        case .gemini: return "Google Gemini"
         case .deepSeek: return "DeepSeek"
         case .qwen: return "Qwen"
         case .glm: return "GLM"
         case .kimi: return "Kimi"
+        case .volcengine: return "Volcengine Ark"
+        case .openRouter: return "OpenRouter"
+        case .groq: return "Groq"
+        case .cerebras: return "Cerebras"
+        case .siliconFlow: return "SiliconFlow"
+        case .ollama: return "Ollama"
         case .compatible: return "OpenAI-compatible"
         }
     }
@@ -16,10 +23,17 @@ extension ReasoningService {
         switch self {
         case .sharedOpenAI, .separateOpenAI: return "OpenAI-Logomark.svg"
         case .anthropic: return "ProviderLogos/Anthropic.svg"
+        case .gemini: return "ProviderLogos/Gemini.svg"
         case .deepSeek: return "ProviderLogos/DeepSeek.svg"
         case .qwen: return "ProviderLogos/Qwen.png"
         case .glm: return "ProviderLogos/GLM.png"
         case .kimi: return "ProviderLogos/Kimi.ico"
+        case .volcengine: return "ProviderLogos/Volcengine.svg"
+        case .openRouter: return "ProviderLogos/OpenRouter.svg"
+        case .groq: return "ProviderLogos/Groq.svg"
+        case .cerebras: return "ProviderLogos/Cerebras.svg"
+        case .siliconFlow: return "ProviderLogos/SiliconFlow.svg"
+        case .ollama: return "ProviderLogos/Ollama.svg"
         case .compatible: return nil
         }
     }

@@ -378,6 +378,9 @@ final class AppCoordinator: ObservableObject {
     @Published var isCheckingKey = false
     @Published var keyNeedsAuthorization = false
     @Published var hasAnalysisKey = false
+    @Published var discoveredAnalysisModels: [ReasoningService: [String]] = [:]
+    @Published var discoveringAnalysisModels = false
+    @Published var modelDiscoveryError: String? = nil
     @Published var isCheckingAnalysisKey = false
     @Published var analysisKeyNeedsAuthorization = false
     @Published var analysisKeyStatus = "No credential available."
@@ -943,6 +946,32 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    /// Fetches available models from Ollama (`/v1/models` or `/api/tags`) or OpenRouter (`/v1/models`).
+    @discardableResult
+    func refreshDiscoveredAnalysisModels() async throws -> [String] {
+        let service = settings.reasoningService
+        guard service.supportsModelDiscovery, let baseURL = settings.presetConnection?.baseURL else { return [] }
+        discoveringAnalysisModels = true
+        modelDiscoveryError = nil
+        defer { discoveringAnalysisModels = false }
+        do {
+            let models: [String]
+            if isMock {
+                models = AnalysisModelCatalog.models(for: service).map(\.id)
+            } else {
+                models = try await AnalysisModelDiscovery.fetchModels(service: service, baseURL: baseURL, key: cachedAnalysisKey)
+            }
+            discoveredAnalysisModels[service] = models
+            if service == .ollama, let first = models.first, !models.contains(settings.analysisModel) {
+                settings.selectAnalysisModel(first)
+            }
+            return models
+        } catch {
+            modelDiscoveryError = error.localizedDescription
+            throw error
+        }
+    }
+
     /// Only invoked by the explicit onboarding test button; never includes user data.
     func testAnalysisConnection() async throws {
         guard !testingAnalysisConnection else { return }
@@ -952,13 +981,19 @@ final class AppCoordinator: ObservableObject {
         verifiedAnalysisSettings = nil
         analysisTestFailure = nil
         do {
+            if settings.reasoningService == .ollama && !isMock {
+                let installed = try await refreshDiscoveredAnalysisModels()
+                if settings.analysisModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = installed.first {
+                    settings.selectAnalysisModel(first)
+                }
+            }
             let provider: any ReasoningProvider = isMock ? (mockReasoning ?? MockReasoningProvider()) :
                 try ReasoningProviderFactory.make(settings: settings, liveKey: cachedKey, analysisKey: cachedAnalysisKey)
             try await AnalysisConnectionProbe.run(provider: provider)
             try Task.checkCancellation()
             guard credentialRevision == answerCredentialRevision else { return }
             verifiedCredentialRevision = credentialRevision
-            verifiedAnalysisSettings = testedSettings
+            verifiedAnalysisSettings = settings
         } catch {
             if !Task.isCancelled {
                 failedAnalysisSettings = testedSettings

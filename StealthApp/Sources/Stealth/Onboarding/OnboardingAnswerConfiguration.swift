@@ -48,7 +48,16 @@ struct OnboardingAnswerConfiguration: View {
                 OnboardingCompatibleConnection(coordinator: coordinator)
             } else {
                 Divider()
-                AnalysisModelFields(settings: $coordinator.settings, settingsStyle: settingsStyle)
+                AnalysisModelFields(
+                    settings: $coordinator.settings,
+                    settingsStyle: settingsStyle,
+                    discoveredModels: coordinator.discoveredAnalysisModels[settings.reasoningService] ?? [],
+                    discoveringModels: coordinator.discoveringAnalysisModels,
+                    discoveryError: coordinator.modelDiscoveryError,
+                    refreshModels: settings.reasoningService.supportsModelDiscovery ? {
+                        Task { _ = try? await coordinator.refreshDiscoveredAnalysisModels() }
+                    } : nil
+                )
                 if settingsStyle {
                     AnalysisMetrics(settings: settings)
                         .padding(12)
@@ -107,7 +116,7 @@ struct OnboardingAnswerConfiguration: View {
     }
 }
 
-/// Grouped provider picker with brand logos so 7 providers scan cleanly without crowding 860 pt widths.
+/// Grouped provider picker with brand logos so all providers scan cleanly without crowding 860 pt widths.
 private struct AnalysisProviderMenu: View {
     let selected: ReasoningService
     let language: AppLanguage
@@ -118,22 +127,43 @@ private struct AnalysisProviderMenu: View {
         switch service {
         case .sharedOpenAI, .separateOpenAI: return "OpenAI"
         case .anthropic: return "Anthropic"
+        case .gemini: return "Google · Gemini"
         case .deepSeek: return "DeepSeek"
         case .qwen: return "Qwen"
         case .glm: return "GLM · Zhipu"
         case .kimi: return "Kimi · Moonshot"
+        case .volcengine: return b("Volcengine · Ark", "火山引擎 · Ark")
+        case .openRouter: return "OpenRouter"
+        case .groq: return "Groq"
+        case .cerebras: return "Cerebras"
+        case .siliconFlow: return b("SiliconFlow", "硅基流动 · SiliconFlow")
+        case .ollama: return b("Ollama · Local", "Ollama · 本地")
         case .compatible: return b("Custom compatible API", "自定义兼容接口")
         }
     }
 
     var body: some View {
         Menu {
+            // Global labs
             item(.separateOpenAI)
             item(.anthropic)
+            item(.gemini)
+            Divider()
+            // China labs
             item(.deepSeek)
             item(.qwen)
             item(.glm)
             item(.kimi)
+            item(.volcengine)
+            Divider()
+            // Ultra-fast inference & gateways
+            item(.openRouter)
+            item(.groq)
+            item(.cerebras)
+            item(.siliconFlow)
+            Divider()
+            // Local
+            item(.ollama)
             Divider()
             item(.compatible)
         } label: {
@@ -156,6 +186,10 @@ private struct AnalysisProviderMenu: View {
 struct AnalysisModelFields: View {
     @Binding var settings: AppSettings
     var settingsStyle = true
+    var discoveredModels: [String] = []
+    var discoveringModels = false
+    var discoveryError: String? = nil
+    var refreshModels: (() -> Void)? = nil
     @State private var showCustomModelID = false
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     private var knownModels: [AnalysisModel] { AnalysisModelCatalog.models(for: settings.reasoningService) }
@@ -168,11 +202,29 @@ struct AnalysisModelFields: View {
     private var model: Binding<String> {
         Binding(get: { settings.analysisModel }, set: { settings.selectAnalysisModel($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
     }
+    private var ollamaBaseURL: Binding<String> {
+        Binding(
+            get: { settings.ollamaConnection.baseURL },
+            set: { settings.ollamaConnection.baseURL = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        )
+    }
     @ViewBuilder private var modelPickerControl: some View {
-        if !knownModels.isEmpty {
+        if !knownModels.isEmpty || !discoveredModels.isEmpty {
             HStack(spacing: 6) {
                 Text(b("Model", "模型")).foregroundStyle(.secondary).fixedSize()
                 Menu {
+                    if !discoveredModels.isEmpty {
+                        Section(b(settings.reasoningService == .ollama ? "Installed in Ollama" : "Fetched from /models",
+                                  settings.reasoningService == .ollama ? "本机 Ollama 已下载" : "从 /models 拉取")) {
+                            ForEach(discoveredModels.prefix(40), id: \.self) { id in
+                                Button { settings.selectAnalysisModel(id) } label: {
+                                    if settings.analysisModel == id { Label(id, systemImage: "checkmark") }
+                                    else { Text(id) }
+                                }
+                            }
+                        }
+                        if !knownModels.isEmpty { Divider() }
+                    }
                     let recommendedModels = knownModels.filter { AnalysisConfigurations.modelIsRecommended($0.id) }
                     ForEach(recommendedModels) { modelOption($0) }
                     let others = knownModels.filter { !AnalysisConfigurations.modelIsRecommended($0.id) }
@@ -180,11 +232,24 @@ struct AnalysisModelFields: View {
                         Menu(b("More models (manual)", "更多模型（手动选用）")) { ForEach(others) { modelOption($0) } }
                     }
                 } label: {
-                    Text(OnboardingAnalysisChoice.displayName(settings) ?? b("Custom", "自定义"))
+                    Text(OnboardingAnalysisChoice.displayName(settings) ?? (settings.analysisModel.isEmpty ? b("Custom", "自定义") : settings.analysisModel))
                 }
                 .fixedSize()
                 .accessibilityLabel(b("Model", "模型"))
                 .accessibilityIdentifier("analysis-model-picker")
+                if let refreshModels {
+                    Button(action: refreshModels) {
+                        if discoveringModels {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(discoveringModels)
+                    .help(b("Fetch available models from /models", "拉取可用模型列表"))
+                    .accessibilityIdentifier("analysis-refresh-models")
+                }
             }
         }
     }
@@ -294,34 +359,63 @@ struct AnalysisModelFields: View {
                 .accessibilityIdentifier("analysis-model-deprecation-notice")
             }
 
+            if let discoveryError, !discoveryError.isEmpty, settings.reasoningService.supportsModelDiscovery {
+                Text(discoveryError)
+                    .font(.caption).foregroundStyle(LC.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             DisclosureGroup(isExpanded: $showCustomModelID) {
                 VStack(alignment: .leading, spacing: 6) {
+                    if settings.reasoningService == .ollama {
+                        HStack(spacing: 10) {
+                            Text("Base URL").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                            TextField("http://localhost:11434/v1", text: ollamaBaseURL).textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced)).frame(width: 240)
+                                .accessibilityIdentifier("ollama-base-url")
+                            Text(b("Local or LAN Ollama address.", "支持本机或局域网 Ollama 地址"))
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                    }
                     HStack(spacing: 10) {
-                        Text("API Model ID").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
-                        TextField("API Model ID", text: model).textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced)).frame(width: 210)
+                        Text(settings.reasoningService == .volcengine ? b("Model / Endpoint ID", "模型 / 接入点 ID") : "API Model ID")
+                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                        TextField(settings.reasoningService == .volcengine ? "ep-xxxxxxxx" : "API Model ID", text: model)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced)).frame(width: 220)
                             .accessibilityIdentifier("onboarding-analysis-model")
-                        Text(b("Route requests to an exact custom ID.", "可自定义输入，路由至指定模型"))
+                        Text(settings.reasoningService == .volcengine
+                             ? b("Enter a model ID or Ark endpoint ID (ep-xxxxxxxx).", "可填写预设模型 ID 或方舟推理接入点 ID（ep-xxxxxxxx）")
+                             : b("Route requests to an exact custom ID.", "可自定义输入，路由至指定模型"))
                             .font(.system(size: 10)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    if settings.analysisThinking == .modelDefault {
+                    if settings.analysisThinking == .modelDefault && currentCatalogModel == nil {
                         Text(b("Unknown model: optional reasoning parameters are omitted.", "未收录的模型使用模型默认，不发送额外推理参数。"))
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(.top, 6)
             } label: {
-                Text(b("Advanced: Custom API Model ID", "高级：自定义 API Model ID"))
+                Text(settings.reasoningService == .volcengine
+                     ? b("Advanced: Custom Model / Ark Endpoint ID (ep-…)", "高级：自定义模型或方舟接入点 ID（ep-…）")
+                     : settings.reasoningService == .ollama
+                     ? b("Advanced: Ollama Server URL & Model Name", "高级：Ollama 服务地址与手动模型名")
+                     : b("Advanced: Custom API Model ID", "高级：自定义 API Model ID"))
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
             }
             .accessibilityIdentifier("analysis-custom-model-disclosure")
         }
         .onAppear {
-            if isCustomModel { showCustomModelID = true }
+            if isCustomModel || settings.reasoningService == .volcengine || settings.reasoningService == .ollama { showCustomModelID = true }
         }
         .onChange(of: settings.analysisModel) { _, _ in
             if isCustomModel { showCustomModelID = true }
+        }
+        .onChange(of: settings.reasoningService) { _, newValue in
+            if newValue == .volcengine || newValue == .ollama { showCustomModelID = true }
         }
     }
     private func recommended(_ thinking: AnalysisThinking, processing: AnalysisProcessing? = nil) -> Bool {

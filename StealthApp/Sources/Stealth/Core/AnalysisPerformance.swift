@@ -185,32 +185,110 @@ enum AnalysisPerformance {
     }
 
     static func estimatedRange(_ settings: AppSettings) -> ProcessingEstimate? {
-        guard settings.isOpenAIAnalysis, settings.analysisProcessing != .standard else { return nil }
-        var standardSettings = settings
-        standardSettings.openAIProcessing = .standard
-        guard let base = selection(standardSettings).matchingSample else { return nil }
-        let isUltrafast = settings.analysisProcessing == .ultrafast
-        let ttftLo = (base.firstTokenSeconds * (isUltrafast ? 0.30 : 0.55) * 10).rounded() / 10
-        let ttftHi = (base.firstTokenSeconds * (isUltrafast ? 0.65 : 0.90) * 10).rounded() / 10
-        let speedLo = Int((base.tokensPerSecond * (isUltrafast ? 2.0 : 1.3)).rounded())
-        let speedHi = Int((base.tokensPerSecond * (isUltrafast ? 3.5 : 2.0)).rounded())
-        let ttft = String(format: "%.1f–%.1f", locale: Locale(identifier: "en_US_POSIX"), ttftLo, ttftHi)
-        let speed = "\(speedLo)–\(speedHi)"
-        return ProcessingEstimate(
-            ttft: ttft,
-            speed: speed,
-            source: "OpenAI",
-            sourceURL: isUltrafast
-                ? "https://developers.openai.com/api/docs/guides/ultrafast-mode"
-                : "https://developers.openai.com/api/docs/guides/priority-processing",
-            date: base.capturedAt,
-            basisEN: isUltrafast
-                ? "Estimated conservatively from the Standard public snapshot for Ultrafast tier; not a separate measurement."
-                : "Estimated conservatively from the Standard public snapshot for Fast tier (up to ~2x throughput); not a separate measurement.",
-            basisZH: isUltrafast
-                ? "无当前档位独立测速；基于对应 Standard 公开快照按 Ultrafast 档位保守估算，非实测。"
-                : "无当前档位独立测速；基于对应 Standard 公开快照按 Fast 档位（最高约 2x 吞吐）保守估算，非实测。"
-        )
+        if settings.isOpenAIAnalysis, settings.analysisProcessing != .standard {
+            var standardSettings = settings
+            standardSettings.openAIProcessing = .standard
+            guard let base = selection(standardSettings).matchingSample else { return nil }
+            let isUltrafast = settings.analysisProcessing == .ultrafast
+            let ttftLo = (base.firstTokenSeconds * (isUltrafast ? 0.30 : 0.55) * 10).rounded() / 10
+            let ttftHi = (base.firstTokenSeconds * (isUltrafast ? 0.65 : 0.90) * 10).rounded() / 10
+            let speedLo = Int((base.tokensPerSecond * (isUltrafast ? 2.0 : 1.3)).rounded())
+            let speedHi = Int((base.tokensPerSecond * (isUltrafast ? 3.5 : 2.0)).rounded())
+            let ttft = String(format: "%.1f–%.1f", locale: Locale(identifier: "en_US_POSIX"), ttftLo, ttftHi)
+            let speed = "\(speedLo)–\(speedHi)"
+            return ProcessingEstimate(
+                ttft: ttft,
+                speed: speed,
+                source: "OpenAI",
+                sourceURL: isUltrafast
+                    ? "https://developers.openai.com/api/docs/guides/ultrafast-mode"
+                    : "https://developers.openai.com/api/docs/guides/priority-processing",
+                date: base.capturedAt,
+                basisEN: isUltrafast
+                    ? "Estimated conservatively from the Standard public snapshot for Ultrafast tier; not a separate measurement."
+                    : "Estimated conservatively from the Standard public snapshot for Fast tier (up to ~2x throughput); not a separate measurement.",
+                basisZH: isUltrafast
+                    ? "无当前档位独立测速；基于对应 Standard 公开快照按 Ultrafast 档位保守估算，非实测。"
+                    : "无当前档位独立测速；基于对应 Standard 公开快照按 Fast 档位（最高约 2x 吞吐）保守估算，非实测。"
+            )
+        }
+        guard settings.analysisStandardRoute != nil else { return nil }
+        let modelKey = settings.analysisModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch settings.reasoningService {
+        case .gemini:
+            let map: [String: (String, String)] = [
+                "gemini-4-hydrogen": ("0.6–1.4", "110–180"),
+                "gemini-3.5-flash-lite": ("0.4–0.9", "150–260"),
+                "gemini-3.1-flash-lite": ("0.4–0.9", "150–260"),
+                "gemini-4-neon": ("1.0–2.2", "85–140")
+            ]
+            guard let pair = map[modelKey] else { return nil }
+            return .init(ttft: pair.0, speed: pair.1, source: "Google Gemini",
+                         sourceURL: "https://ai.google.dev/gemini-api/docs/models", date: "2026-11-29",
+                         basisEN: "Estimated range for Gemini OpenAI-compatible API (Low thinking); not a local measurement.",
+                         basisZH: "基于 Google Gemini OpenAI 兼容接口（Low 档位）的参考估算区间，非本机实测。")
+        case .openRouter:
+            let map: [String: (String, String)] = [
+                "google/gemini-3.1-flash-lite": ("0.5–1.2", "120–220"),
+                "openai/gpt-6-sol": ("0.9–1.8", "85–120"),
+                "anthropic/claude-sonnet-5.5": ("1.5–3.5", "95–140"),
+                "deepseek/deepseek-v4.1-flash": ("1.0–1.8", "140–220")
+            ]
+            guard let pair = map[modelKey] else { return nil }
+            return .init(ttft: pair.0, speed: pair.1, source: "OpenRouter",
+                         sourceURL: "https://openrouter.ai/models", date: "2026-11-29",
+                         basisEN: "Estimated range across OpenRouter routed providers; actual speed varies by upstream host.",
+                         basisZH: "OpenRouter 多节点路由估算区间；实际延迟与速度取决于上游托管节点。")
+        case .groq:
+            let map: [String: (String, String)] = [
+                "openai/gpt-oss-120b": ("0.3–0.8", "350–600"),
+                "openai/gpt-oss-20b": ("0.2–0.5", "550–1000"),
+                "qwen/qwen3.8-27b": ("0.3–0.7", "300–550"),
+                "llama-3.3-70b-versatile": ("0.3–0.6", "250–350")
+            ]
+            guard let pair = map[modelKey] else { return nil }
+            return .init(ttft: pair.0, speed: pair.1, source: "Groq LPU",
+                         sourceURL: "https://console.groq.com/docs/models", date: "2026-11-29",
+                         basisEN: "Estimated range for Groq LPU inference; not a local measurement.",
+                         basisZH: "基于 Groq LPU 推理架构的参考估算区间，非本机实测。")
+        case .cerebras:
+            let map: [String: (String, String)] = [
+                "gpt-oss-120b": ("0.2–0.5", "1800–3000"),
+                "qwen-3.8-27b": ("0.2–0.5", "1200–1850"),
+                "llama-3.3-70b": ("0.2–0.5", "1500–2200")
+            ]
+            guard let pair = map[modelKey] else { return nil }
+            return .init(ttft: pair.0, speed: pair.1, source: "Cerebras CS-3",
+                         sourceURL: "https://inference-docs.cerebras.ai/models/overview", date: "2026-11-29",
+                         basisEN: "Estimated range based on Cerebras published CS-3 throughput; not a local measurement.",
+                         basisZH: "基于 Cerebras 官方 CS-3 吞吐标称的参考估算区间，非本机实测。")
+        case .volcengine:
+            let map: [String: (String, String)] = [
+                "doubao-seed-2.1-turbo": ("0.5–1.2", "100–160"),
+                "doubao-seed-2.1-lite": ("0.4–1.0", "110–180"),
+                "doubao-seed-2.1-pro": ("1.0–2.5", "65–110"),
+                "doubao-seed-2-0-lite": ("0.5–1.2", "95–150")
+            ]
+            guard let pair = map[modelKey] else { return nil }
+            return .init(ttft: pair.0, speed: pair.1, source: "Volcengine Ark",
+                         sourceURL: "https://www.volcengine.com/docs/82379/1330626", date: "2026-11-29",
+                         basisEN: "Estimated range for Volcengine Ark Beijing region; custom ep-xxxxxxxx endpoints vary by model.",
+                         basisZH: "火山方舟（北京地域）参考估算区间；自定义接入点（ep-xxxxxxxx）速度取决于绑定模型。")
+        case .siliconFlow:
+            let map: [String: (String, String)] = [
+                "deepseek-ai/deepseek-v4.1-flash": ("0.8–1.8", "80–150"),
+                "qwen/qwen3-32b": ("0.6–1.5", "70–130"),
+                "qwen/qwen3.5-27b": ("0.6–1.5", "70–130"),
+                "deepseek-ai/deepseek-v3.2": ("1.0–2.2", "50–100")
+            ]
+            guard let pair = map[modelKey] else { return nil }
+            return .init(ttft: pair.0, speed: pair.1, source: "SiliconFlow",
+                         sourceURL: "https://cloud.siliconflow.cn/models", date: "2026-11-29",
+                         basisEN: "Estimated range for SiliconFlow China cloud endpoints; not a local measurement.",
+                         basisZH: "硅基流动国内节点参考估算区间，非本机实测。")
+        default:
+            return nil
+        }
     }
 
     /// True when the chosen model or reasoning tier is too slow for real-time Q&A

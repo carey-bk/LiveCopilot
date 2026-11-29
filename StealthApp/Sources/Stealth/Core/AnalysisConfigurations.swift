@@ -80,10 +80,17 @@ enum AnalysisConfigurations {
         switch service {
         case .sharedOpenAI, .separateOpenAI: return "openai"
         case .anthropic: return "anthropic"
+        case .gemini: return "gemini"
         case .deepSeek: return "deepseek"
         case .qwen: return "qwen-cn"
         case .glm: return "glm-cn"
         case .kimi: return "kimi-cn"
+        case .volcengine: return "volcengine"
+        case .openRouter: return "openrouter"
+        case .groq: return "groq"
+        case .cerebras: return "cerebras"
+        case .siliconFlow: return "siliconflow"
+        case .ollama: return "ollama-local"
         case .compatible: return nil
         }
     }
@@ -103,14 +110,21 @@ enum AnalysisConfigurations {
     private static let topLevelModelIDs: Set<String> = [
         "gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
         "claude-sonnet-5-5", "claude-haiku-5-5",
+        "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon",
         "deepseek-flash", "deepseek-v4-pro",
         "qwen3.8-flash", "qwen4-max",
         "glm-5.3-flashx", "glm-5.3-flash", "glm-5.3",
-        "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.6"
+        "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.6",
+        "doubao-seed-2.1-turbo", "doubao-seed-2.1-lite", "doubao-seed-2.1-pro", "doubao-seed-2-0-lite",
+        "google/gemini-3.1-flash-lite", "openai/gpt-6-sol", "anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4.1-flash",
+        "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b",
+        "gpt-oss-120b", "qwen-3.8-27b", "llama-3.3-70b",
+        "deepseek-ai/DeepSeek-V4.1-Flash", "Qwen/Qwen3-32B", "Qwen/Qwen3.5-27B", "deepseek-ai/DeepSeek-V3.2",
+        "qwen3:8b", "llama3.2:latest", "deepseek-r1:8b"
     ]
 
     static func recommended(model: String, thinking: AnalysisThinking, processing: AnalysisProcessing) -> Bool {
-        if let spec = AnalysisModelCatalog.models.first(where: { $0.id == model }), spec.notSuitableForRealTime {
+        if let spec = AnalysisModelCatalog.models.first(where: { $0.id.lowercased() == model.lowercased() }), spec.notSuitableForRealTime {
             return false
         }
         switch model {
@@ -118,7 +132,9 @@ enum AnalysisConfigurations {
             return (thinking == .disabled || thinking == .low) && processing != .ultrafast
         case "gpt-6.2-sol", "gpt-6.1-sol":
             return thinking == .low && processing != .ultrafast
-        case "claude-sonnet-5-5", "claude-haiku-5-5":
+        case "claude-sonnet-5-5", "claude-haiku-5-5",
+             "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon",
+             "openai/gpt-oss-120b", "openai/gpt-oss-20b", "gpt-oss-120b":
             return thinking == .low && processing == .standard
         case "deepseek-flash", "qwen3.8-flash":
             return (thinking == .disabled || thinking == .low) && processing == .standard
@@ -131,6 +147,7 @@ enum AnalysisConfigurations {
         case "kimi-k3.1-pro", "kimi-k3":
             return false
         default:
+            if thinking == .modelDefault && processing == .standard { return true }
             return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
                 all.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing && $0.recommended }
         }

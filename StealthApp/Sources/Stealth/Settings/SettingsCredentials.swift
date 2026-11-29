@@ -194,12 +194,14 @@ struct CredentialEditor: View {
     private var checkFeedback: CredentialCheckFeedback? {
         analysis ? coordinator.analysisKeyCheckFeedback : coordinator.liveKeyCheckFeedback
     }
+    private var requiresKey: Bool { !analysisLayout || coordinator.settings.reasoningService.requiresAPIKey }
     private var analysisCardStatus: (text: String, tone: LC.Tone)? {
         guard analysisLayout else { return nil }
         let lang = coordinator.settings.language
         if connectionBusy { return (ServiceGuide.text("Testing…", "测试中…", lang), .accent) }
         if effectiveFailure != nil { return (ServiceGuide.text("Connection failed", "连接失败", lang), .warning) }
         if connectionVerified { return (ServiceGuide.text("Verified", "已验证", lang), .success) }
+        if !requiresKey { return (ServiceGuide.text("No key needed", "免密钥", lang), .success) }
         if available { return (ServiceGuide.text("Saved", "已保存", lang), .neutral) }
         return (ServiceGuide.text("Not configured", "未配置", lang), .warning)
     }
@@ -210,9 +212,11 @@ struct CredentialEditor: View {
             else if onboarding { fields }
             else {
                 LCSettingsCard(analysisLayout
-                               ? ServiceGuide.text("API Key & connection test", "API Key 与连接测试", coordinator.settings.language)
+                               ? (!requiresKey
+                                  ? ServiceGuide.text("Local connection & optional API Key", "本地连接测试（API Key 可选）", coordinator.settings.language)
+                                  : ServiceGuide.text("API Key & connection test", "API Key 与连接测试", coordinator.settings.language))
                                : "API Key",
-                               systemImage: "key", tone: .warning, status: analysisCardStatus) {
+                               systemImage: requiresKey ? "key" : "desktopcomputer", tone: requiresKey ? .warning : .accent, status: analysisCardStatus) {
                     fields
                 }
             }
@@ -289,7 +293,11 @@ struct CredentialEditor: View {
                     }
                 }
                 if !onboarding && analysisLayout && !available && !needsAuthorization {
-                    Text(ServiceGuide.text("Save this provider's API key to test the connection and generate answers.", "保存当前服务商的 API Key 后即可测试连接并生成回答。", coordinator.settings.language))
+                    Text(!requiresKey
+                         ? ServiceGuide.text("Local Ollama requires no API key (a placeholder token is sent automatically). Click Test connection to check local reachability and fetch downloaded models.",
+                                             "本地 Ollama 无需 API Key（留空将自动使用占位凭证）。点击「测试连接」可检测本地服务并自动拉取已下载模型。",
+                                             coordinator.settings.language)
+                         : ServiceGuide.text("Save this provider's API key to test the connection and generate answers.", "保存当前服务商的 API Key 后即可测试连接并生成回答。", coordinator.settings.language))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let checkFeedback, !connectionVerified {
@@ -337,7 +345,7 @@ struct CredentialEditor: View {
                     if hasConnectionTest {
                         Button(ServiceGuide.text(effectiveFailure == nil ? "Test connection" : "Retry test", effectiveFailure == nil ? "测试连接" : "重新测试", coordinator.settings.language)) { testConnection() }
                             .buttonStyle(.borderedProminent).tint(LC.accent)
-                            .disabled(!available || saving || checking || connectionBusy || coordinator.isRunning || coordinator.isTransitioning || (analysisLayout && coordinator.settings.analysisModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || (coordinator.isMock && !analysisLayout))
+                            .disabled((requiresKey && !available) || saving || checking || connectionBusy || coordinator.isRunning || coordinator.isTransitioning || (analysisLayout && requiresKey && coordinator.settings.analysisModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || (coordinator.isMock && !analysisLayout))
                             .accessibilityIdentifier(onboarding ? "onboarding-test-connection" : "credential-test-connection")
                         if connectionBusy {
                             ProgressView().controlSize(.small)

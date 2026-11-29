@@ -135,14 +135,19 @@ struct AnalysisMetrics: View {
                 }
             }
         } else if let estimate {
+            let suffix = settings.isOpenAIAnalysis
+                ? b(" · Estimated from Standard", " · 基于 Standard 估算")
+                : b(" · Estimate", " · 参考估算")
             if let url = URL(string: estimate.sourceURL) {
                 HStack(spacing: 4) {
                     Link(estimate.source, destination: url)
-                    Text("· " + estimate.date + b(" · Estimated from Standard", " · 基于 Standard 估算"))
+                    Text("· " + estimate.date + suffix)
                 }
             } else {
-                Text(b("Estimated from Standard · ", "基于 Standard 估算 · ") + estimate.date)
+                Text(estimate.source + " · " + estimate.date + suffix)
             }
+        } else if settings.reasoningService == .ollama {
+            Text(b("Ollama · Local inference (depends on local hardware)", "Ollama · 本地推理（速度取决于本地硬件）"))
         } else {
             Text(b("No data for this configuration", "暂无同配置数据"))
         }
@@ -186,6 +191,8 @@ struct AnalysisMetrics: View {
                     b("Rated by output price per million tokens: inexpensive ≤$1.5; moderate >$1.5–7.5; expensive >$7.5.",
                       "按每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–7.5；昂贵 >$7.5。"))
             }.fixedSize()
+        } else if settings.reasoningService == .ollama {
+            Text(b("Local · Free", "本地运行 · 免费")).font(.system(size: 14, weight: .medium)).foregroundStyle(LC.success)
         } else { Text(b("Price not verified", "价格待确认")).font(.system(size: 14, weight: .medium)) }
     }
     private func metricTitle(_ title: String) -> some View {
@@ -200,6 +207,8 @@ struct AnalysisMetrics: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: value)
         } else if let value {
             StaggeredBlurNumber(value, suffix: suffix, size: 21, leadingAligned: true, compactWidth: true)
+        } else if settings.reasoningService == .ollama {
+            Text(b("Depends on local hardware", "取决于本地硬件")).font(.system(size: 13, weight: .semibold))
         } else {
             Text(b("No data for this configuration", "暂无同配置数据")).font(.system(size: 12, weight: .semibold))
         }
