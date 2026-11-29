@@ -132,8 +132,7 @@ enum AnalysisModelCatalog {
               thinkingAliases: [.low: .enabled, .medium: .enabled, .high: .enabled, .xhigh: .enabled, .max: .enabled],
               deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro Highspeed.",
               deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro Highspeed。",
-              migrationTargetModelID: "kimi-k3.1-pro-highspeed",
-              notSuitableForRealTime: true)
+              migrationTargetModelID: "kimi-k3.1-pro-highspeed")
     ]
     static func models(for service: ReasoningService) -> [AnalysisModel] {
         models.filter { $0.service == (service == .sharedOpenAI ? .separateOpenAI : service) }

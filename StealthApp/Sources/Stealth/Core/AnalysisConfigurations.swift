@@ -126,7 +126,9 @@ enum AnalysisConfigurations {
             return thinking == .disabled && processing == .standard
         case "glm-5.3-flashx", "glm-5.3-flash", "kimi-k3.1-pro-highspeed":
             return thinking == .low && processing == .standard
-        case "kimi-k3.1-pro", "kimi-k2.6", "kimi-k3":
+        case "kimi-k2.6":
+            return (thinking == .disabled || thinking == .enabled) && processing == .standard
+        case "kimi-k3.1-pro", "kimi-k3":
             return false
         default:
             return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
