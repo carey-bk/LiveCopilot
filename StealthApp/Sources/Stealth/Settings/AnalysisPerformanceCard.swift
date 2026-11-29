@@ -31,59 +31,53 @@ struct AnalysisMetrics: View {
     }
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if isDiscouragedForRealTime {
-                HStack(alignment: .center, spacing: 16) {
-                    Label(b("This model or reasoning level is too slow for real-time Q&A. Recommended only for complex offline questions.",
-                            "该模型或推理档位思考耗时较长，首答与速度不符合实时问答需求，仅建议复杂难题手动选用。"),
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(LC.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("analysis-realtime-discouraged")
-                    VStack(alignment: .leading, spacing: 6) {
-                        priceTitle
-                        priceValues
-                    }.fixedSize()
-                }.padding(.vertical, 4)
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    metricsRow
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .top, spacing: 18) {
-                            VStack(alignment: .leading, spacing: 7) { metricTitle(b("Reference TTFT", "参考首 Token 延迟")); latencyValue }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 7) { metricTitle(b("Generation speed", "参考生成速度")); generationValue }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        VStack(alignment: .leading, spacing: 7) { priceTitle; priceValues }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
+                Label(b("Too slow for real-time Q&A; suited to complex questions asked by hand.",
+                        "思考耗时长，首答与速度不适合实时问答，仅建议复杂难题手动选用。"),
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.medium)).foregroundStyle(LC.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("analysis-realtime-discouraged")
             }
+            // Three cells with the same structure: label, value, tier.
+            HStack(alignment: .top, spacing: 0) {
+                metricCell(title: b("First token", "首 Token 延迟")) { latencyValue } tier: { latencyTier }
+                cellDivider
+                metricCell(title: b("Generation speed", "生成速度")) { generationValue } tier: { generationTier }
+                cellDivider
+                metricCell(title: price == nil ? b("API price", "API 价格")
+                                                : b("Input / output · per 1M tokens", "输入 / 输出 · 每百万 Token")) { priceValues } tier: { priceTier }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Divider().opacity(0.6)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                sourceAttribution
-                    .help(caveat)
+                sourceAttribution.lineLimit(1).truncationMode(.tail).help(fullCaveat)
                 Image(systemName: "info.circle").font(.system(size: 10)).foregroundStyle(.tertiary)
-                    .help(caveat)
-                    .accessibilityLabel(caveat)
+                    .help(fullCaveat).accessibilityLabel(fullCaveat)
                 Spacer(minLength: 8)
-                Button(b("Sources & pricing details", "数据与计费说明")) { showDetails = true }
+                Button(b("Sources & pricing", "数据与计费说明")) { showDetails = true }
                     .buttonStyle(.plain).foregroundStyle(LC.accent).fixedSize()
                     .popover(isPresented: $showDetails, arrowEdge: .bottom) { details.padding(18).frame(width: 390) }
                     .accessibilityIdentifier("analysis-reference-details")
             }.font(.system(size: 10)).foregroundStyle(.secondary)
-            if let peakNote = price?.peakNote(settings.language) {
-                Text(peakNote)
-                    .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if settings.analysisModel == "kimi-k2.6", settings.analysisThinking == .enabled, let seconds = sample?.firstAnswerSeconds {
-                Text(b("Historical AA workload: first visible answer ≈ \(String(format: "%.2f", seconds)) s with thinking on; a benchmark reference, not a guaranteed wait.",
-                       "AA 历史测试中，开启思考的首个可见回答约 \(String(format: "%.2f", seconds)) 秒；仅代表该测试口径，不是固定等待时间。"))
-                    .font(.system(size: 11)).foregroundStyle(LC.warning).fixedSize(horizontal: false, vertical: true)
-            }
         }.accessibilityIdentifier("analysis-performance")
     }
+
+    private func metricCell<Value: View, Tier: View>(title: String, @ViewBuilder value: () -> Value,
+                                                      @ViewBuilder tier: () -> Tier) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            value().frame(height: 24, alignment: .leading)
+            tier().font(.system(size: 10, weight: .medium))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+    private var cellDivider: some View {
+        Rectangle().fill(LC.hairline).frame(width: 1).padding(.vertical, 2).padding(.horizontal, 14)
+    }
+
     /// How to read the numbers. Kept out of the card body (hover the source line, or open the
     /// details) so the figures stay the focus; the details popover repeats it in full.
     private var caveat: String {
@@ -99,23 +93,13 @@ struct AnalysisMetrics: View {
                  : b("Public snapshot for reference only, not a local measurement. Actual speed depends on network, region, load and request length.",
                      "以上为公开快照参考，非本机实测；实际速度受网络、地区、负载及请求长度影响。")
     }
-    /// Equal-width 3-column layout that balances both min (860 pt) and wide (1080 pt) Settings windows.
-    private var metricsRow: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 7) {
-                metricTitle(b("Reference TTFT", "参考首 Token 延迟"))
-                latencyValue.fixedSize()
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 7) {
-                metricTitle(b("Generation speed", "参考生成速度"))
-                generationValue.fixedSize()
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 7) {
-                priceTitle
-                priceValues
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
+    /// The caveat plus the peak-hour note and benchmark notes that used to take their own lines.
+    private var fullCaveat: String {
+        var parts = [caveat]
+        if let peakNote = price?.peakNote(settings.language) { parts.append(peakNote) }
+        return parts.joined(separator: "\n")
     }
+
     @ViewBuilder private var sourceAttribution: some View {
         if let reference {
             if reference.kind == .community {
@@ -162,72 +146,91 @@ struct AnalysisMetrics: View {
             Text(b("No data for this configuration", "暂无同配置数据"))
         }
     }
-    private var priceTitle: some View {
-        Text(b("API price / 1M tokens", "API 价格 / 每 100 万 Token"))
-            .font(.system(size: 10)).foregroundStyle(.secondary)
-    }
+    // MARK: Values
+
     private var latencyValue: some View {
-        ratedValue(displayedTTFT, suffix: " s", classify: AnalysisMetricTier.latency,
-                   explanation: b("First-token reference: fast ≤1.5 s; moderate >1.5–3.5 s; slow >3.5 s.",
-                                  "首 Token 参考：很快 ≤1.5 秒；中等 >1.5–3.5 秒；较慢 >3.5 秒。"), latency: true)
+        valueText(displayedTTFT, suffix: " s", latency: true)
     }
     private var generationValue: some View {
-        ratedValue(displayedSpeed, suffix: " tok/s", classify: AnalysisMetricTier.generation,
-                   explanation: b("Generation reference: fast ≥100 tok/s; moderate ≥50 and <100; slow <50.",
-                                  "生成速度参考：很快 ≥100 tok/s；中等 ≥50 且 <100；较慢 <50。"))
+        valueText(displayedSpeed, suffix: " tok/s", latency: false)
     }
-    private func ratedValue(_ text: String?, suffix: String, classify: (Double?) -> AnalysisMetricTier?, explanation: String, latency: Bool = false) -> some View {
-        let tier = text.flatMap { AnalysisMetricTier.range($0, classify: classify) }
-        let slowWait = latency && (text.flatMap(AnalysisMetricTier.bounds)?.lowerBound ?? 0) > 10
-        let help = explanation + (isEstimate ? b(" Estimated range, not measured.", " 估算区间，非实测。") : "") +
-            (tier == .uncertain ? b(" The range crosses speed tiers; no single rating is assigned.", " 区间跨越多个速度档位，暂不作单一判断。") : "") +
-            (slowWait ? b(" Not suitable for real-time Q&A; consider quality-first use.", " 不适合实时问答，适合质量优先场景。") : "")
-        return HStack(alignment: .lastTextBaseline, spacing: 6) {
-            metricValue(MetricDisplayFormat.value(text, latency: latency), suffix: suffix)
-            AnalysisMetricIcon(tier: tier, language: settings.language, explanation: help)
+    @ViewBuilder private func valueText(_ raw: String?, suffix: String, latency: Bool) -> some View {
+        if let value = MetricDisplayFormat.value(raw, latency: latency), value.contains("–") {
+            // Ranges (estimates) are plain text: the digit roller animates single numbers only.
+            Text(value + suffix).font(.system(size: 18, weight: .semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: value)
+        } else if let value = MetricDisplayFormat.value(raw, latency: latency) {
+            StaggeredBlurNumber(value, suffix: suffix, size: 18, leadingAligned: true, compactWidth: true)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        } else if settings.reasoningService == .ollama {
+            Text(b("Depends on hardware", "取决于本地硬件")).font(.system(size: 13, weight: .semibold))
+        } else {
+            Text(b("No data", "暂无同配置数据")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
         }
     }
     @ViewBuilder private var priceValues: some View {
         if let price {
-            HStack(alignment: .lastTextBaseline, spacing: 6) {
-                HStack(alignment: .lastTextBaseline, spacing: 10) {
-                    priceValue(b("Input", "输入"), amount: price.input, currency: price.currency)
-                    priceValue(b("Output", "输出"), amount: price.output, currency: price.currency)
-                }
-                AnalysisMetricIcon(tier: .price(price.output, currency: price.currency), language: settings.language,
-                                   explanation: price.currency == .cny ?
-                    b("Rated by output price per million tokens: inexpensive ≤¥10; moderate >¥10–50; expensive >¥50.",
-                      "按每百万输出 Token 单价分档：便宜 ≤¥10；适中 >¥10–50；昂贵 >¥50。") :
-                    b("Rated by output price per million tokens: inexpensive ≤$1.5; moderate >$1.5–7.5; expensive >$7.5.",
-                      "按每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–7.5；昂贵 >$7.5。"))
-            }.fixedSize()
+            HStack(alignment: .lastTextBaseline, spacing: 3) {
+                StaggeredBlurNumber(String(format: "%.2f", price.input), prefix: price.currency.symbol, size: 18,
+                                    integerPlaces: 2, leadingAligned: true, compactWidth: true)
+                Text("/").font(.system(size: 14)).foregroundStyle(.tertiary)
+                StaggeredBlurNumber(String(format: "%.2f", price.output), prefix: price.currency.symbol, size: 18,
+                                    integerPlaces: 2, leadingAligned: true, compactWidth: true)
+            }
+            .fixedSize()
+            .accessibilityLabel(b("Input ", "输入 ") + price.currency.symbol + String(format: "%.2f", price.input)
+                                + b(", output ", "，输出 ") + price.currency.symbol + String(format: "%.2f", price.output))
         } else if settings.reasoningService == .ollama {
-            Text(b("Local · Free", "本地运行 · 免费")).font(.system(size: 14, weight: .medium)).foregroundStyle(LC.success)
-        } else { Text(b("Price not verified", "价格待确认")).font(.system(size: 14, weight: .medium)) }
-    }
-    private func metricTitle(_ title: String) -> some View {
-        Text(title + (isEstimate ? b(" · estimate", " · 估算") : ""))
-            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-    }
-    @ViewBuilder private func metricValue(_ value: String?, suffix: String) -> some View {
-        if let value, isEstimate {
-            Text(value + suffix).font(.system(size: 17, weight: .semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.primary)
-                .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: value)
-        } else if let value {
-            StaggeredBlurNumber(value, suffix: suffix, size: 21, leadingAligned: true, compactWidth: true)
-        } else if settings.reasoningService == .ollama {
-            Text(b("Depends on local hardware", "取决于本地硬件")).font(.system(size: 13, weight: .semibold))
+            Text(b("Local · free", "本地运行 · 免费")).font(.system(size: 14, weight: .semibold)).foregroundStyle(LC.success)
         } else {
-            Text(b("No data for this configuration", "暂无同配置数据")).font(.system(size: 12, weight: .semibold))
+            Text(b("Not verified", "价格待确认")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
         }
     }
-    private func priceValue(_ title: String, amount: Double, currency: AnalysisCurrency) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
-            StaggeredBlurNumber(String(format: "%.2f", amount), prefix: currency.symbol, size: 17, integerPlaces: 2, leadingAligned: true, compactWidth: true)
-        }.accessibilityElement(children: .combine)
+
+    // MARK: Tiers (same thresholds as AnalysisMetricTier; shown as a coloured word)
+
+    private var latencyTier: some View {
+        tierLabel(displayedTTFT.flatMap { AnalysisMetricTier.range($0, classify: AnalysisMetricTier.latency) },
+                  explanation: b("First-token reference: fast ≤1.5 s; moderate >1.5–3.5 s; slow >3.5 s.",
+                                 "首 Token 参考：很快 ≤1.5 秒；中等 >1.5–3.5 秒；较慢 >3.5 秒。"))
+    }
+    private var generationTier: some View {
+        tierLabel(displayedSpeed.flatMap { AnalysisMetricTier.range($0, classify: AnalysisMetricTier.generation) },
+                  explanation: b("Generation reference: fast ≥100 tok/s; moderate ≥50 and <100; slow <50.",
+                                 "生成速度参考：很快 ≥100 tok/s；中等 ≥50 且 <100；较慢 <50。"))
+    }
+    private var priceTier: some View {
+        tierLabel(price.flatMap { AnalysisMetricTier.price($0.output, currency: $0.currency) },
+                  explanation: price?.currency == .cny
+                    ? b("Rated by output price per million tokens: inexpensive ≤¥10; moderate >¥10–50; expensive >¥50.",
+                        "按每百万输出 Token 单价分档：便宜 ≤¥10；适中 >¥10–50；昂贵 >¥50。")
+                    : b("Rated by output price per million tokens: inexpensive ≤$1.5; moderate >$1.5–7.5; expensive >$7.5.",
+                        "按每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–7.5；昂贵 >$7.5。"))
+    }
+    @ViewBuilder private func tierLabel(_ tier: AnalysisMetricTier?, explanation: String) -> some View {
+        if let tier {
+            let (text, color) = tierStyle(tier)
+            HStack(spacing: 4) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(text).foregroundStyle(color == .secondary ? Color.secondary : color)
+            }
+            .help(explanation + (isEstimate ? b(" Estimated range, not measured.", " 估算区间，非实测。") : ""))
+        } else {
+            Text(" ").accessibilityHidden(true) // keeps the three cells the same height
+        }
+    }
+    private func tierStyle(_ tier: AnalysisMetricTier) -> (String, Color) {
+        switch tier {
+        case .fast: return (b("Fast", "很快"), LC.success)
+        case .steady: return (b("Moderate", "中等"), .secondary)
+        case .slow: return (b("Slow", "较慢"), LC.warning)
+        case .inexpensive: return (b("Inexpensive", "便宜"), LC.success)
+        case .moderatePrice: return (b("Moderate", "适中"), .secondary)
+        case .expensive: return (b("Expensive", "昂贵"), LC.warning)
+        case .uncertain: return (b("Spans tiers", "档位待定"), .secondary)
+        }
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -256,6 +259,12 @@ struct AnalysisMetrics: View {
                     Link(b("Reference basis", "参考依据"), destination: url)
                 }
             } else { Text(b("No data for this exact model, effort, processing tier and endpoint.", "当前模型、推理档位、处理档位及端点暂无同配置数据。")) }
+            if settings.analysisModel == "kimi-k2.6", settings.analysisThinking == .enabled, let seconds = sample?.firstAnswerSeconds {
+                Text(b("Historical AA workload: first visible answer ≈ \(String(format: "%.2f", seconds)) s with thinking on; a benchmark reference, not a guaranteed wait.",
+                       "AA 历史测试中，开启思考的首个可见回答约 \(String(format: "%.2f", seconds)) 秒；仅代表该测试口径，不是固定等待时间。"))
+                    .foregroundStyle(LC.warning)
+            }
+            if let peakNote = price?.peakNote(settings.language) { Text(peakNote).foregroundStyle(.secondary) }
             Divider()
             Text(b("Price per 1,000,000 tokens", "每 100 万 Token 价格")).font(.headline)
             if let price {
@@ -283,82 +292,6 @@ struct AnalysisPerformanceCard: View {
     var body: some View {
         AnalysisMetrics(settings: settings).padding(12).lcWell(radius: LC.Radius.control + 2)
     }
-}
-
-/// The slot stays fixed while changed symbols crossfade in place, in step with
-/// the existing 250 ms numeric blur. No movement, bounce, or layout animation.
-struct AnalysisMetricIcon: View {
-    let tier: AnalysisMetricTier?
-    let language: AppLanguage
-    let explanation: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let images: [String: NSImage] = Dictionary(uniqueKeysWithValues:
-        ["rocket-launch", "tag", "wallet", "coins"].compactMap { name in
-            guard let url = Bundle.main.resourceURL?.appendingPathComponent("MetricIcons/\(name)-fill.svg"),
-                  let image = NSImage(contentsOf: url) else { return nil }
-            return (name, image)
-        })
-    private var asset: String? {
-        switch tier {
-        case .fast: return "rocket-launch"
-        case .steady: return nil
-        case .inexpensive: return "tag"
-        case .moderatePrice: return "wallet"
-        case .expensive: return "coins"
-        default: return nil
-        }
-    }
-    private var title: String {
-        let pair: (String, String)
-        switch tier {
-        case .fast: pair = ("Fast", "很快")
-        case .steady: pair = ("Moderate speed", "中等速度")
-        case .slow: pair = ("Slow", "较慢")
-        case .inexpensive: pair = ("Inexpensive", "便宜")
-        case .moderatePrice: pair = ("Moderate price", "价格适中")
-        case .expensive: pair = ("Expensive", "昂贵")
-        default: pair = ("Uncertain", "档位待定")
-        }
-        return ServiceGuide.text(pair.0, pair.1, language)
-    }
-    var body: some View {
-        ZStack {
-            if tier != nil {
-                Group {
-                    if tier == .steady {
-                        HStack(spacing: 1) {
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Capsule().frame(width: 5, height: 1.2)
-                                Capsule().frame(width: 3, height: 1.2)
-                            }
-                            Image(systemName: "car.side.fill").font(.system(size: 13, weight: .medium))
-                        }.frame(width: 22, height: 19)
-                    } else if let asset, let image = Self.images[asset] {
-                        Image(nsImage: image).resizable().renderingMode(.template)
-                            .scaledToFit().frame(width: 19, height: 19)
-                    } else {
-                        Image(systemName: tier == .slow ? "tortoise.fill" : "questionmark.circle")
-                            .font(.system(size: 16, weight: .medium))
-                    }
-                }
-                .foregroundStyle(Color.secondary).id(tier)
-                .transition(reduceMotion ? .opacity : .modifier(active: MetricIconFade(opacity: 0, radius: 2.4),
-                                                               identity: MetricIconFade(opacity: 1, radius: 0)))
-            }
-        }
-        .frame(width: 22, height: 22)
-        .alignmentGuide(.lastTextBaseline) { $0[.bottom] - 4 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: tier)
-        .help(title + "\n" + explanation)
-        .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityHint(explanation)
-        .accessibilityHidden(tier == nil)
-    }
-}
-
-private struct MetricIconFade: ViewModifier {
-    let opacity: Double
-    let radius: CGFloat
-    func body(content: Content) -> some View { content.opacity(opacity).blur(radius: radius) }
 }
 
 /// Presentation only; ratings continue to use the original reference values.

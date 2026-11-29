@@ -969,7 +969,8 @@ final class HybridLanguageTests: XCTestCase {
         store.rateLimitBackoffSeconds = 0.05
         let line = TranscriptLine(speaker: .them, at: Date(), content: "Retry me after 429.")
         store.start(target: .simplified, provider: recoverable, lines: [line])
-        for _ in 0..<40 where store.text(for: line) == nil {
+        // The text appears while streaming; `failed` clears when the request completes. Wait for both.
+        for _ in 0..<60 where store.text(for: line) == nil || store.failed {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertEqual(store.text(for: line), "重试成功", "Line must be retried and translated after 429 backoff")

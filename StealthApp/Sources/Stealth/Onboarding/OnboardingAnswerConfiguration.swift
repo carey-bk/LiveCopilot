@@ -37,23 +37,12 @@ struct OnboardingAnswerConfiguration: View {
     }
 
     @ViewBuilder private var configuration: some View {
-        VStack(alignment: .leading, spacing: settingsStyle ? 14 : 10) {
-            if settingsStyle {
-                // Settings: every provider visible at once, grouped; the chosen one is described below.
-                AnalysisProviderGrid(selected: activeProvider, language: settings.language,
-                                     select: { coordinator.settings.selectRecommendedAnalysisService($0) })
-                    .accessibilityIdentifier("onboarding-analysis-provider")
-                Text(AnalysisModelCatalog.description(for: settings.reasoningService, language: settings.language))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("analysis-provider-description")
-            } else {
-                providerRow
-                Text(AnalysisModelCatalog.description(for: settings.reasoningService, language: settings.language))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("analysis-provider-description")
-            }
+        VStack(alignment: .leading, spacing: settingsStyle ? 12 : 10) {
+            providerRow
+            Text(AnalysisModelCatalog.description(for: settings.reasoningService, language: settings.language))
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("analysis-provider-description")
             if settings.reasoningService == .compatible {
                 Divider()
                 OnboardingCompatibleConnection(coordinator: coordinator)
@@ -67,8 +56,7 @@ struct OnboardingAnswerConfiguration: View {
                     discoveryError: coordinator.modelDiscoveryError,
                     refreshModels: settings.reasoningService.supportsModelDiscovery ? {
                         Task { _ = try? await coordinator.refreshDiscoveredAnalysisModels() }
-                    } : nil,
-                    accessory: settingsStyle ? AnyView(recommendationControl) : nil
+                    } : nil
                 )
                 if settingsStyle {
                     AnalysisMetrics(settings: settings)
@@ -133,19 +121,6 @@ enum AnalysisProviderDirectory {
         Group(id: "fast", title: ("Fast inference & gateways", "高速推理与聚合"), services: [.openRouter, .groq, .cerebras, .siliconFlow]),
         Group(id: "local", title: ("Local & custom", "本地与自定义"), services: [.ollama, .compatible]),
     ]
-    /// Tile label: the brand alone, so tiles stay narrow; the full name is in the tooltip.
-    static func shortTitle(for service: ReasoningService, language: AppLanguage) -> String {
-        func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, language) }
-        switch service {
-        case .glm: return "GLM"
-        case .kimi: return "Kimi"
-        case .volcengine: return b("Volcengine", "火山引擎")
-        case .siliconFlow: return b("SiliconFlow", "硅基流动")
-        case .ollama: return "Ollama"
-        case .compatible: return b("Custom API", "自定义接口")
-        default: return title(for: service, language: language)
-        }
-    }
     static func title(for service: ReasoningService, language: AppLanguage) -> String {
         func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, language) }
         switch service {
@@ -167,79 +142,7 @@ enum AnalysisProviderDirectory {
     }
 }
 
-/// Settings: all providers visible, grouped by kind with the group name on the left. Tiles wrap
-/// with the window width, so adding a provider to a group never needs a layout change.
-struct AnalysisProviderGrid: View {
-    let selected: ReasoningService
-    let language: AppLanguage
-    let select: (ReasoningService) -> Void
-    private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, language) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(b("Provider", "AI 服务商"))
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(AnalysisProviderDirectory.groups) { group in
-                    HStack(alignment: .top, spacing: 14) {
-                        Text(b(group.title.0, group.title.1))
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                            .lineLimit(2).frame(width: 92, alignment: .leading)
-                            .padding(.top, 8)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 8, alignment: .leading)],
-                                  alignment: .leading, spacing: 8) {
-                            ForEach(group.services) { tile($0) }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-        }
-        .lcAnimation(LC.Motion.quick, value: selected)
-    }
-
-    private func tile(_ service: ReasoningService) -> some View {
-        let chosen = selected == service
-        let custom = service == .compatible
-        let shape = RoundedRectangle(cornerRadius: LC.Radius.control, style: .continuous)
-        return Button { select(service) } label: {
-            HStack(spacing: 7) {
-                if custom {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary).frame(width: 16, height: 16)
-                } else {
-                    AnalysisProviderLogo(service: service, size: 16)
-                }
-                Text(AnalysisProviderDirectory.shortTitle(for: service, language: language))
-                    .font(.system(size: 12, weight: chosen ? .semibold : .regular))
-                    .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                if chosen {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(LC.accent)
-                }
-            }
-            .padding(.horizontal, 9).frame(height: 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(chosen ? LC.accent.opacity(0.10) : LC.fillSubtle, in: shape)
-            .overlay {
-                if custom && !chosen {
-                    shape.strokeBorder(LC.hairline, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                } else {
-                    shape.strokeBorder(chosen ? LC.accent.opacity(0.55) : LC.hairline, lineWidth: chosen ? 1.5 : 1)
-                }
-            }
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .help(AnalysisProviderDirectory.title(for: service, language: language) + "\n"
-              + AnalysisModelCatalog.description(for: service, language: language))
-        .accessibilityLabel(AnalysisProviderDirectory.title(for: service, language: language))
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-        .accessibilityIdentifier("analysis-provider-" + service.rawValue)
-    }
-}
-
-/// Onboarding keeps a compact menu in its narrower step panel, in the same order and groups.
+/// Grouped provider menu with brand logos, for Settings and onboarding.
 private struct AnalysisProviderMenu: View {
     let selected: ReasoningService
     let language: AppLanguage
@@ -276,8 +179,6 @@ struct AnalysisModelFields: View {
     var discoveringModels = false
     var discoveryError: String? = nil
     var refreshModels: (() -> Void)? = nil
-    /// Settings: shown at the trailing end of the model row (the recommendation status).
-    var accessory: AnyView? = nil
     @State private var showCustomModelID = false
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, settings.language) }
     private var knownModels: [AnalysisModel] { AnalysisModelCatalog.models(for: settings.reasoningService) }
@@ -424,46 +325,8 @@ struct AnalysisModelFields: View {
         }
     }
 
-    /// Settings: one labelled row per parameter, labels and menus in aligned columns, so long
-    /// model names never push the other controls around. The accessory sits on the model row.
-    private var settingsGrid: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 10) {
-            if hasModelMenu {
-                GridRow {
-                    gridLabel(b("Model", "模型"))
-                    HStack(spacing: 8) {
-                        modelMenu
-                        Spacer(minLength: 8)
-                        if let accessory { accessory }
-                    }
-                }
-            }
-            GridRow {
-                gridLabel(b("Reasoning", "推理深度"))
-                HStack(spacing: 8) {
-                    reasoningMenu
-                    Spacer(minLength: 8)
-                    if !hasModelMenu, let accessory { accessory }
-                }
-            }
-            if let label = speedOrRegionLabel {
-                GridRow {
-                    gridLabel(label)
-                    speedOrRegionMenu
-                }
-            }
-        }
-    }
-    private func gridLabel(_ text: String) -> some View {
-        Text(text).foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
-            .gridColumnAlignment(.leading)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if settingsStyle {
-                settingsGrid.font(.system(size: 12))
-            } else {
             // Single compact row with graceful 2-row wrap so long model names never widen the page.
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 12) {
@@ -481,7 +344,6 @@ struct AnalysisModelFields: View {
                     speedOrRegionControl
                 }
             }.font(.system(size: 12))
-            }
 
             if let notice = currentCatalogModel?.deprecationNotice(settings.language) {
                 HStack(alignment: .center, spacing: 10) {
