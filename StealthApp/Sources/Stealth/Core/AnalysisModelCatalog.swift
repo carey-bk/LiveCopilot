@@ -120,17 +120,20 @@ enum AnalysisModelCatalog {
               processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
         .init(id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", service: .kimi,
               modes: [.low, .high, .max], recommendedThinking: .low,
-              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:],
+              notSuitableForRealTime: true),
         .init(id: "kimi-k3", name: "Kimi K3", service: .kimi,
               modes: [.low, .high, .max], recommendedThinking: .low,
-              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:]),
+              processingModes: [.standard], wireStyle: .kimiEffortOnly, thinkingAliases: [:],
+              notSuitableForRealTime: true),
         .init(id: "kimi-k2.6", name: "Kimi K2.6", service: .kimi,
               modes: [.disabled, .enabled], recommendedThinking: .disabled,
               processingModes: [.standard], wireStyle: .kimiToggleOnly,
               thinkingAliases: [.low: .enabled, .medium: .enabled, .high: .enabled, .xhigh: .enabled, .max: .enabled],
               deprecationNoticeEN: "Kimi K2 series is scheduled for retirement at the end of December 2026. Consider migrating to Kimi K3.1 Pro Highspeed.",
               deprecationNoticeZH: "Kimi K2 系列计划于 2026 年 12 月底停服，建议迁移至 Kimi K3.1 Pro Highspeed。",
-              migrationTargetModelID: "kimi-k3.1-pro-highspeed")
+              migrationTargetModelID: "kimi-k3.1-pro-highspeed",
+              notSuitableForRealTime: true)
     ]
     static func models(for service: ReasoningService) -> [AnalysisModel] {
         models.filter { $0.service == (service == .sharedOpenAI ? .separateOpenAI : service) }

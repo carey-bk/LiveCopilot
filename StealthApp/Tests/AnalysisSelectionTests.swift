@@ -957,7 +957,10 @@ extension AnalysisSelectionTests {
         for row in AnalysisConfigurations.all {
             XCTAssertTrue(AnalysisConfigurations.processingModes(model: row.model).contains(row.processing))
         }
-        XCTAssertFalse(AnalysisConfigurations.modelIsRecommended("kimi-k3"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("kimi-k3.1-pro-highspeed"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("kimi-k3.1-pro"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("kimi-k3"))
+        XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("kimi-k2.6"))
         XCTAssertFalse(AnalysisConfigurations.modelIsRecommended("gpt-6.1-sol"))
         XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("gpt-6.2-sol"))
         XCTAssertTrue(AnalysisConfigurations.modelIsRecommended("gpt-6.1-terra"))

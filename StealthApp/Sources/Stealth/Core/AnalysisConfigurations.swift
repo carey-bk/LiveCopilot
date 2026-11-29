@@ -106,7 +106,7 @@ enum AnalysisConfigurations {
         "deepseek-flash", "deepseek-v4-pro",
         "qwen3.8-flash", "qwen4-max",
         "glm-5.3-flashx", "glm-5.3-flash", "glm-5.3",
-        "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro"
+        "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.6"
     ]
 
     static func recommended(model: String, thinking: AnalysisThinking, processing: AnalysisProcessing) -> Bool {
@@ -124,9 +124,9 @@ enum AnalysisConfigurations {
             return (thinking == .disabled || thinking == .low) && processing == .standard
         case "qwen4-max":
             return thinking == .disabled && processing == .standard
-        case "glm-5.3-flashx", "glm-5.3-flash", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro":
+        case "glm-5.3-flashx", "glm-5.3-flash", "kimi-k3.1-pro-highspeed":
             return thinking == .low && processing == .standard
-        case "kimi-k2.6", "kimi-k3":
+        case "kimi-k3.1-pro", "kimi-k2.6", "kimi-k3":
             return false
         default:
             return featured.contains { $0.model == model && $0.thinking == thinking && $0.processing == processing } ||
