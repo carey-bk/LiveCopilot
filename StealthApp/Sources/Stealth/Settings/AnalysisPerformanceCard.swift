@@ -74,8 +74,11 @@ struct AnalysisMetrics: View {
                     .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Text(isEstimate
-                 ? b("Estimated range derived from the Standard public snapshot, not a measurement. Actual speed depends on network, region, load and request length.",
-                     "以上为基于 Standard 公开快照推算的加速档位估算区间，非实测；实际速度受网络、地区、负载及请求长度影响。")
+                 ? (settings.isOpenAIAnalysis
+                    ? b("Estimated range derived from the Standard public snapshot, not a measurement. Actual speed depends on network, region, load and request length.",
+                        "以上为基于 Standard 公开快照推算的加速档位估算区间，非实测；实际速度受网络、地区、负载及请求长度影响。")
+                    : b("Estimated reference range from public documentation, not a local measurement. Actual speed depends on network, region, load and request length.",
+                        "以上为公开资料参考估算区间，非本机实测；实际速度受网络、地区、负载及请求长度影响。"))
                  : showOpenSourceThinkingCaveat
                  ? b("With thinking on in open-source models, the visible answer may arrive much later than the first token. Public snapshot only; actual speed depends on network, region, load and request content.",
                      "开源模型开启思考后，回答文字可能明显晚于首 Token；以上为公开快照参考（非本机实测），实际速度受网络、地区、负载及请求内容影响。")

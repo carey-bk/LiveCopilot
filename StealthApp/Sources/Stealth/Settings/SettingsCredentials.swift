@@ -255,24 +255,42 @@ struct CredentialEditor: View {
                     }
                 }
                 if onboarding {
-                    // Onboarding keeps the key and its actions on one row so the page fits without scrolling.
-                    HStack(alignment: .center, spacing: 10) {
-                        if editing || (!available && !needsAuthorization) {
+                    if editing || (!available && !needsAuthorization) {
+                        HStack(alignment: .center, spacing: 10) {
                             SecureField(t(available ? "Enter a replacement key" : "Enter a key to save in Keychain"), text: $value)
                                 .textFieldStyle(.roundedBorder).focused($credentialFocused).frame(minWidth: 200)
                                 .accessibilityIdentifier("credential-input")
-                        } else {
-                            // Buttons keep their full labels; the status text wraps if space is short.
-                            CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout, compact: true)
+                            HStack(spacing: 10) { actionButtons }.lineLimit(1).fixedSize()
                         }
-                        HStack(spacing: 10) { actionButtons }.lineLimit(1).fixedSize()
+                        .buttonStyle(.bordered).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        // Two clean rows once configured so "API Key 已配置" never wraps into narrow columns
+                        // and action buttons + Remove never clip off the right edge.
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .center, spacing: 10) {
+                                CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout, compact: true)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                if hasConnectionTest && !connectionBusy && (connectionVerified || effectiveFailure != nil) {
+                                    OnboardingConnectionFeedback(language: coordinator.settings.language, testing: false,
+                                        verified: connectionVerified, saved: available, mock: coordinator.isMock,
+                                        failure: effectiveFailure, compact: true)
+                                        .lineLimit(1).fixedSize()
+                                        .help(effectiveFailure?.detail(coordinator.settings.language) ?? t(connectionTestMessage))
+                                }
+                            }
+                            HStack(spacing: 10) { actionButtons(showInlineFeedback: false) }
+                                .buttonStyle(.bordered)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .buttonStyle(.bordered).fixedSize(horizontal: false, vertical: true)
                 } else {
-                HStack(spacing: 10) { actionButtons }
-                .buttonStyle(.bordered)
-                .lineLimit(1)
-                .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) { actionButtons }
+                    .buttonStyle(.bordered)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if hasConnectionTest, let failure = effectiveFailure, !connectionBusy {
                     if onboarding {
@@ -324,7 +342,8 @@ struct CredentialEditor: View {
                 }
             }
     }
-    @ViewBuilder private var actionButtons: some View {
+    @ViewBuilder private var actionButtons: some View { actionButtons(showInlineFeedback: true) }
+    @ViewBuilder private func actionButtons(showInlineFeedback: Bool) -> some View {
                     if editing || (!available && !needsAuthorization) {
                         Button(liveLayout || embeddingLayout ? ServiceGuide.text("Save and verify", "保存并验证", coordinator.settings.language) : ServiceGuide.text("Save to Keychain", "保存到钥匙串", coordinator.settings.language)) { save() }
                             .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || checking || connectionBusy || coordinator.isMock)
@@ -351,7 +370,7 @@ struct CredentialEditor: View {
                             ProgressView().controlSize(.small)
                             if testingConnection { Button(t("Cancel")) { resetConnectionTest() } }
                         }
-                        if !connectionBusy && (connectionVerified || (onboarding && effectiveFailure != nil)) {
+                        if showInlineFeedback && !connectionBusy && (connectionVerified || (onboarding && effectiveFailure != nil)) {
                             OnboardingConnectionFeedback(language: coordinator.settings.language, testing: false,
                                 verified: connectionVerified, saved: available, mock: coordinator.isMock,
                                 failure: effectiveFailure, compact: true)

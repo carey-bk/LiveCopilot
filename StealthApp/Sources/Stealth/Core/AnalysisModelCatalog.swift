@@ -137,6 +137,10 @@ enum AnalysisModelCatalog {
               migrationTargetModelID: "kimi-k3.1-pro-highspeed"),
 
         // Google Gemini (OpenAI-compatible endpoint: reasoning_effort only; thinking cannot be disabled on 3/4)
+        .init(id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", service: .gemini,
+              modes: [.low, .medium, .high], recommendedThinking: .low,
+              processingModes: [.standard], wireStyle: .effortOnly,
+              thinkingAliases: [.disabled: .low, .enabled: .medium, .xhigh: .high, .max: .high]),
         .init(id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", service: .gemini,
               modes: [.low, .medium, .high, .xhigh], recommendedThinking: .low,
               processingModes: [.standard], wireStyle: .effortOnly,
@@ -154,17 +158,20 @@ enum AnalysisModelCatalog {
               processingModes: [.standard], wireStyle: .effortOnly,
               thinkingAliases: [.disabled: .low, .enabled: .medium, .max: .xhigh]),
 
-        // Volcengine Ark (supports direct model IDs and custom ep-xxxxxxxx endpoints)
-        .init(id: "doubao-seed-2.1-turbo", name: "Doubao Seed 2.1 Turbo", service: .volcengine,
+        // Volcengine Ark (direct model IDs require activation in Ark Console -> 开通管理, or use ep-xxxxxxxx)
+        .init(id: "doubao-seed-2-1-turbo-260628", name: "Doubao Seed 2.1 Turbo", service: .volcengine,
               modes: [.modelDefault], recommendedThinking: .modelDefault,
               processingModes: [.standard], wireStyle: .none, thinkingAliases: [:]),
-        .init(id: "doubao-seed-2.1-lite", name: "Doubao Seed 2.1 Lite", service: .volcengine,
+        .init(id: "doubao-seed-2-0-mini-260428", name: "Doubao Seed 2.0 Mini", service: .volcengine,
               modes: [.modelDefault], recommendedThinking: .modelDefault,
               processingModes: [.standard], wireStyle: .none, thinkingAliases: [:]),
-        .init(id: "doubao-seed-2.1-pro", name: "Doubao Seed 2.1 Pro", service: .volcengine,
+        .init(id: "doubao-seed-2-0-lite-260428", name: "Doubao Seed 2.0 Lite", service: .volcengine,
               modes: [.modelDefault], recommendedThinking: .modelDefault,
               processingModes: [.standard], wireStyle: .none, thinkingAliases: [:]),
-        .init(id: "doubao-seed-2-0-lite", name: "Doubao Seed 2.0 Lite", service: .volcengine,
+        .init(id: "doubao-seed-2-1-pro-260628", name: "Doubao Seed 2.1 Pro", service: .volcengine,
+              modes: [.modelDefault], recommendedThinking: .modelDefault,
+              processingModes: [.standard], wireStyle: .none, thinkingAliases: [:]),
+        .init(id: "doubao-seed-evolving", name: "Doubao Seed Evolving", service: .volcengine,
               modes: [.modelDefault], recommendedThinking: .modelDefault,
               processingModes: [.standard], wireStyle: .none, thinkingAliases: [:]),
 

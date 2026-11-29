@@ -217,6 +217,7 @@ enum AnalysisPerformance {
         switch settings.reasoningService {
         case .gemini:
             let map: [String: (String, String)] = [
+                "gemini-3.8-flash": ("0.6–1.4", "110–180"),
                 "gemini-4-hydrogen": ("0.6–1.4", "110–180"),
                 "gemini-3.5-flash-lite": ("0.4–0.9", "150–260"),
                 "gemini-3.1-flash-lite": ("0.4–0.9", "150–260"),
@@ -264,10 +265,11 @@ enum AnalysisPerformance {
                          basisZH: "基于 Cerebras 官方 CS-3 吞吐标称的参考估算区间，非本机实测。")
         case .volcengine:
             let map: [String: (String, String)] = [
-                "doubao-seed-2.1-turbo": ("0.5–1.2", "100–160"),
-                "doubao-seed-2.1-lite": ("0.4–1.0", "110–180"),
-                "doubao-seed-2.1-pro": ("1.0–2.5", "65–110"),
-                "doubao-seed-2-0-lite": ("0.5–1.2", "95–150")
+                "doubao-seed-2-1-turbo-260628": ("0.5–1.2", "100–160"),
+                "doubao-seed-2-0-mini-260428": ("0.4–1.0", "120–190"),
+                "doubao-seed-2-0-lite-260428": ("0.5–1.2", "100–160"),
+                "doubao-seed-2-1-pro-260628": ("1.0–2.5", "65–110"),
+                "doubao-seed-evolving": ("0.6–1.5", "90–150")
             ]
             guard let pair = map[modelKey] else { return nil }
             return .init(ttft: pair.0, speed: pair.1, source: "Volcengine Ark",
