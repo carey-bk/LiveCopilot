@@ -119,8 +119,7 @@ enum AnalysisConfigurations {
         "google/gemini-3.1-flash-lite", "openai/gpt-6-sol", "anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4.1-flash",
         "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b",
         "gpt-oss-120b", "qwen-3.8-27b", "llama-3.3-70b",
-        "deepseek-ai/DeepSeek-V4.1-Flash", "zai-org/GLM-5.3-Flash", "Qwen/Qwen3.8-27B", "Qwen/Qwen3.6-35B-A3B",
-        "Qwen/Qwen3.5-397B-A17B", "Qwen/Qwen3.5-122B-A10B",
+        "deepseek-ai/DeepSeek-V4.1-Flash", "zai-org/GLM-5.3-Flash", "Qwen/Qwen3.8-27B",
         "MiniMaxAI/MiniMax-H3", "tencent/Hy4-preview", "meituan-longcat/LongCat-2.0",
         "qwen3:8b", "llama3.2:latest", "deepseek-r1:8b"
     ]
