@@ -265,9 +265,9 @@ enum AnalysisPerformance {
                          basisZH: "基于 Cerebras 官方 CS-3 吞吐标称的参考估算区间，非本机实测。")
         case .volcengine:
             let map: [String: (String, String)] = [
-                "doubao-seed-2-0-lite-260215": ("0.5–1.2", "100–160"),
-                "doubao-seed-2-0-mini-260215": ("0.4–1.0", "120–190"),
-                "doubao-seed-2-0-pro-260215": ("1.0–2.5", "65–110"),
+                "doubao-seed-2-1-lite-260915": ("0.5–1.2", "100–160"),
+                "doubao-seed-2-1-pro-260915": ("1.0–2.5", "65–110"),
+                "doubao-seed-2-1-turbo-260628": ("0.5–1.2", "110–170"),
                 "doubao-seed-evolving": ("0.6–1.5", "90–150")
             ]
             guard let pair = map[modelKey] else { return nil }
