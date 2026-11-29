@@ -132,7 +132,7 @@ private struct AnalysisProviderMenu: View {
         case .qwen: return "Qwen"
         case .glm: return "GLM · Zhipu"
         case .kimi: return "Kimi · Moonshot"
-        case .volcengine: return b("Volcengine · Ark", "火山引擎 · Ark")
+        case .volcengine: return b("Volcengine · Doubao", "火山引擎 · 豆包")
         case .openRouter: return "OpenRouter"
         case .groq: return "Groq"
         case .cerebras: return "Cerebras"

@@ -115,11 +115,12 @@ enum AnalysisConfigurations {
         "qwen3.8-flash", "qwen4-max",
         "glm-5.3-flashx", "glm-5.3-flash", "glm-5.3",
         "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.6",
-        "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-turbo-260628", "doubao-seed-evolving",
+        "doubao-seed-2-1-turbo-260628", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-pro-260915", "doubao-seed-evolving",
         "google/gemini-3.1-flash-lite", "openai/gpt-6-sol", "anthropic/claude-sonnet-5.5", "deepseek/deepseek-v4.1-flash",
         "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b",
         "gpt-oss-120b", "qwen-3.8-27b", "llama-3.3-70b",
-        "deepseek-ai/DeepSeek-V4.1-Flash", "Qwen/Qwen3-32B", "Qwen/Qwen3.5-27B", "deepseek-ai/DeepSeek-V3.2",
+        "deepseek-ai/DeepSeek-V4.1-Flash", "zai-org/GLM-5.3-Flash", "Qwen/Qwen3.8-27B", "Qwen/Qwen3.6-35B-A3B",
+        "MiniMaxAI/MiniMax-H3", "tencent/Hy4-preview", "meituan-longcat/LongCat-2.0", "deepseek-ai/DeepSeek-V3.2",
         "qwen3:8b", "llama3.2:latest", "deepseek-r1:8b"
     ]
 

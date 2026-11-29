@@ -90,7 +90,7 @@ enum ReasoningService: String, Codable, CaseIterable, Identifiable {
         case .qwen: return "Qwen"
         case .glm: return "GLM · Zhipu"
         case .kimi: return "Kimi · Moonshot"
-        case .volcengine: return "Volcengine · Ark"
+        case .volcengine: return "Volcengine · Doubao"
         case .openRouter: return "OpenRouter"
         case .groq: return "Groq"
         case .cerebras: return "Cerebras"

@@ -10,7 +10,7 @@ extension ReasoningService {
         case .qwen: return "Qwen"
         case .glm: return "GLM"
         case .kimi: return "Kimi"
-        case .volcengine: return "Volcengine Ark"
+        case .volcengine: return "Volcengine Doubao"
         case .openRouter: return "OpenRouter"
         case .groq: return "Groq"
         case .cerebras: return "Cerebras"

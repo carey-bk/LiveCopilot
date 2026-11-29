@@ -278,9 +278,16 @@ enum AnalysisPerformance {
         case .siliconFlow:
             let map: [String: (String, String)] = [
                 "deepseek-ai/deepseek-v4.1-flash": ("0.8–1.8", "80–150"),
-                "qwen/qwen3-32b": ("0.6–1.5", "70–130"),
-                "qwen/qwen3.5-27b": ("0.6–1.5", "70–130"),
-                "deepseek-ai/deepseek-v3.2": ("1.0–2.2", "50–100")
+                "zai-org/glm-5.3-flash": ("0.8–2.0", "70–130"),
+                "qwen/qwen3.8-27b": ("0.6–1.5", "70–130"),
+                "qwen/qwen3.6-35b-a3b": ("0.5–1.3", "85–160"),
+                "minimaxai/minimax-h3": ("0.8–1.8", "70–130"),
+                "tencent/hy4-preview": ("0.8–2.0", "65–120"),
+                "meituan-longcat/longcat-2.0": ("0.7–1.6", "75–140"),
+                "deepseek-ai/deepseek-v3.2": ("1.0–2.2", "50–100"),
+                "zai-org/glm-5.3": ("1.5–3.5", "45–85"),
+                "deepseek-ai/deepseek-v4-pro": ("1.5–4.0", "40–80"),
+                "pro/moonshotai/kimi-k2.6": ("1.2–2.8", "50–90")
             ]
             guard let pair = map[modelKey] else { return nil }
             return .init(ttft: pair.0, speed: pair.1, source: "SiliconFlow",

@@ -716,9 +716,9 @@ extension AnalysisSelectionTests {
             (.gemini, "gemini-3.5-flash-lite", [.low, .medium, .high]),
             (.gemini, "gemini-3.1-flash-lite", [.low, .medium, .high]),
             (.gemini, "gemini-4-neon", [.low, .medium, .high, .xhigh]),
+            (.volcengine, "doubao-seed-2-1-turbo-260628", [.modelDefault]),
             (.volcengine, "doubao-seed-2-1-lite-260915", [.modelDefault]),
             (.volcengine, "doubao-seed-2-1-pro-260915", [.modelDefault]),
-            (.volcengine, "doubao-seed-2-1-turbo-260628", [.modelDefault]),
             (.volcengine, "doubao-seed-evolving", [.modelDefault]),
             (.openRouter, "google/gemini-3.1-flash-lite", [.modelDefault]),
             (.openRouter, "openai/gpt-6-sol", [.modelDefault]),
@@ -732,9 +732,16 @@ extension AnalysisSelectionTests {
             (.cerebras, "qwen-3.8-27b", [.modelDefault]),
             (.cerebras, "llama-3.3-70b", [.modelDefault]),
             (.siliconFlow, "deepseek-ai/DeepSeek-V4.1-Flash", [.modelDefault]),
-            (.siliconFlow, "Qwen/Qwen3-32B", [.modelDefault]),
-            (.siliconFlow, "Qwen/Qwen3.5-27B", [.modelDefault]),
+            (.siliconFlow, "zai-org/GLM-5.3-Flash", [.modelDefault]),
+            (.siliconFlow, "Qwen/Qwen3.8-27B", [.modelDefault]),
+            (.siliconFlow, "Qwen/Qwen3.6-35B-A3B", [.modelDefault]),
+            (.siliconFlow, "MiniMaxAI/MiniMax-H3", [.modelDefault]),
+            (.siliconFlow, "tencent/Hy4-preview", [.modelDefault]),
+            (.siliconFlow, "meituan-longcat/LongCat-2.0", [.modelDefault]),
             (.siliconFlow, "deepseek-ai/DeepSeek-V3.2", [.modelDefault]),
+            (.siliconFlow, "zai-org/GLM-5.3", [.modelDefault]),
+            (.siliconFlow, "deepseek-ai/DeepSeek-V4-Pro", [.modelDefault]),
+            (.siliconFlow, "Pro/moonshotai/Kimi-K2.6", [.modelDefault]),
             (.ollama, "qwen3:8b", [.modelDefault]),
             (.ollama, "llama3.2:latest", [.modelDefault]),
             (.ollama, "deepseek-r1:8b", [.modelDefault])
@@ -880,7 +887,7 @@ extension AnalysisSelectionTests {
         XCTAssertNil(AnalysisPricing.display(settings))
         for quote in AnalysisPricing.quotes {
             XCTAssertEqual(quote.unit, 1_000_000); XCTAssertGreaterThan(quote.input, 0); XCTAssertGreaterThan(quote.output, 0)
-            XCTAssertTrue(["2026-10-11", "2026-11-28"].contains(quote.checkedAt), "Unexpected checkedAt \(quote.checkedAt)")
+            XCTAssertTrue(["2026-10-11", "2026-11-28", "2026-11-29"].contains(quote.checkedAt), "Unexpected checkedAt \(quote.checkedAt)")
             XCTAssertTrue(quote.sourceURL.hasPrefix("https://"))
         }
     }
