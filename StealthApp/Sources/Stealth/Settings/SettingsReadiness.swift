@@ -32,6 +32,8 @@ struct SettingsReadiness: Equatable {
         var language: AppLanguage = .english
         var listeningService: ListeningService = .apple
         var hasOpenAIKey = false
+        /// Knowledge indexing's own key state (it may sync from another place); nil = the speech key.
+        var hasIndexKey: Bool? = nil
         var appleSpeechAvailable = true
         var appleSpeechInstalled = false
         var localSpeechModelInstalled = false
@@ -97,7 +99,7 @@ struct SettingsReadiness: Equatable {
 
     private static func answers(_ i: Inputs, _ b: (String, String) -> String) -> State {
         if !i.reasoningService.requiresAPIKey { return .ready }
-        let ready = i.reasoningService == .sharedOpenAI ? i.hasOpenAIKey : i.hasAnalysisKey
+        let ready = i.hasAnalysisKey || (i.reasoningService == .sharedOpenAI && i.hasOpenAIKey)
         guard !ready else { return .ready }
         switch i.reasoningService {
         case .sharedOpenAI, .separateOpenAI: return .needsSetup(b("No OpenAI key saved", "尚未保存 OpenAI 密钥"))
@@ -142,7 +144,7 @@ struct SettingsReadiness: Equatable {
             case .idle: return .needsSetup(b("Index model not verified", "索引模型尚未验证"))
             }
         } else {
-            guard i.hasOpenAIKey else { return .needsSetup(b("No OpenAI key for indexing", "远程索引尚未保存 OpenAI 密钥")) }
+            guard i.hasIndexKey ?? i.hasOpenAIKey else { return .needsSetup(b("No OpenAI key for indexing", "远程索引尚未保存 OpenAI 密钥")) }
             switch i.remoteEmbeddingVerification {
             case .ready: break
             case .checking: return .needsSetup(b("Checking remote indexing…", "正在检测远程索引…"))
@@ -193,6 +195,7 @@ extension SettingsView {
             language: settings.language,
             listeningService: settings.listeningService,
             hasOpenAIKey: coordinator.hasAPIKey,
+            hasIndexKey: coordinator.hasIndexKey,
             appleSpeechAvailable: coordinator.appleSpeech.available,
             appleSpeechInstalled: coordinator.appleSpeech.lastKnownInstalled(settings.appleSpeechLanguage),
             localSpeechModelInstalled: settings.listeningService.localModel?.isInstalled(in: localModels.root) == true,

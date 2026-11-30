@@ -111,9 +111,9 @@ struct CredentialStatus: View {
     var embedding = false
     /// Title and masked key only, for a row that also holds the key's buttons.
     var compact = false
-    private var available: Bool { analysis ? coordinator.hasAnalysisKey : coordinator.hasAPIKey }
-    private var checking: Bool { analysis ? coordinator.isCheckingAnalysisKey : coordinator.isCheckingKey }
-    private var needsAuthorization: Bool { analysis ? coordinator.analysisKeyNeedsAuthorization : coordinator.keyNeedsAuthorization }
+    private var available: Bool { analysis ? coordinator.hasAnalysisKey : embedding ? coordinator.hasIndexKey : coordinator.hasAPIKey }
+    private var checking: Bool { analysis ? coordinator.isCheckingAnalysisKey : embedding ? coordinator.isCheckingIndexKey : coordinator.isCheckingKey }
+    private var needsAuthorization: Bool { analysis ? coordinator.analysisKeyNeedsAuthorization : embedding ? coordinator.indexKeyNeedsAuthorization : coordinator.keyNeedsAuthorization }
     private func t(_ value: String) -> String { L10n.text(value, language: coordinator.settings.language) }
     var body: some View {
         HStack(spacing: 12) {
@@ -129,7 +129,7 @@ struct CredentialStatus: View {
                 } else if compact && available {
                     EmptyView()
                 } else {
-                    Text(t(analysis ? coordinator.analysisKeyStatus : coordinator.keyStatus)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(t(analysis ? coordinator.analysisKeyStatus : embedding ? coordinator.indexKeyStatus : coordinator.keyStatus)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
             Spacer()
@@ -185,23 +185,42 @@ struct CredentialEditor: View {
                 s.anthropicEffort, s.deepSeekEffort, s.presetConnection?.thinking.rawValue ?? "",
                 (try? s.analysisCredentialReference().account) ?? "invalid"].joined(separator: "|")
     }
-    private var available: Bool { analysis ? coordinator.hasAnalysisKey : coordinator.hasAPIKey }
-    private var checking: Bool { analysis ? coordinator.isCheckingAnalysisKey : coordinator.isCheckingKey }
-    private var needsAuthorization: Bool { analysis ? coordinator.analysisKeyNeedsAuthorization : coordinator.keyNeedsAuthorization }
+    /// Which OpenAI place this editor configures (answers when `analysis`, otherwise speech or indexing).
+    private var place: OpenAIKeySlot { analysis ? .answers : embeddingLayout ? .index : .speech }
+    private var isOpenAIPlace: Bool { analysis ? coordinator.settings.isOpenAIAnalysis : true }
+    /// The slot this place reads; another place's slot when it syncs that key.
+    private var keySource: OpenAIKeySlot { coordinator.settings.openAIKeySource(for: place) }
+    private var synced: Bool { isOpenAIPlace && keySource != place }
+    private var available: Bool {
+        analysis ? coordinator.hasAnalysisKey : place == .index ? coordinator.hasIndexKey : coordinator.hasAPIKey
+    }
+    private var checking: Bool {
+        analysis ? coordinator.isCheckingAnalysisKey : place == .index ? coordinator.isCheckingIndexKey : coordinator.isCheckingKey
+    }
+    private var needsAuthorization: Bool {
+        analysis ? coordinator.analysisKeyNeedsAuthorization : place == .index ? coordinator.indexKeyNeedsAuthorization : coordinator.keyNeedsAuthorization
+    }
     private var credentialIdentity: String {
-        analysis ? ((try? coordinator.settings.analysisCredentialReference()).map(CredentialVault.account) ?? coordinator.settings.reasoningService.rawValue) : "live"
+        analysis ? ((try? coordinator.settings.analysisCredentialReference()).map(CredentialVault.account) ?? coordinator.settings.reasoningService.rawValue)
+                 : place.rawValue + "|" + keySource.rawValue
     }
     private var checkFeedback: CredentialCheckFeedback? {
-        analysis ? coordinator.analysisKeyCheckFeedback : coordinator.liveKeyCheckFeedback
+        analysis ? coordinator.analysisKeyCheckFeedback : place == .index ? coordinator.indexKeyCheckFeedback : coordinator.liveKeyCheckFeedback
+    }
+    private func refreshKey(interactive: Bool) {
+        if analysis { _ = coordinator.refreshAnalysisKeyState(interactive: interactive) }
+        else if place == .index { _ = coordinator.refreshIndexKeyState(interactive: interactive) }
+        else { _ = coordinator.refreshKeyState(interactive: interactive) }
     }
     private var requiresKey: Bool { !analysisLayout || coordinator.settings.reasoningService.requiresAPIKey }
     private var analysisCardStatus: (text: String, tone: LC.Tone)? {
-        guard analysisLayout else { return nil }
+        guard analysisLayout || embeddingLayout else { return nil }
         let lang = coordinator.settings.language
         if connectionBusy { return (ServiceGuide.text("Testing…", "测试中…", lang), .accent) }
         if effectiveFailure != nil { return (ServiceGuide.text("Connection failed", "连接失败", lang), .warning) }
         if connectionVerified { return (ServiceGuide.text("Verified", "已验证", lang), .success) }
         if !requiresKey { return (ServiceGuide.text("No key needed", "免密钥", lang), .success) }
+        if synced && available { return (ServiceGuide.text("Synced", "已同步", lang), .neutral) }
         if available { return (ServiceGuide.text("Saved", "已保存", lang), .neutral) }
         return (ServiceGuide.text("Not configured", "未配置", lang), .warning)
     }
@@ -215,6 +234,7 @@ struct CredentialEditor: View {
                                ? (!requiresKey
                                   ? ServiceGuide.text("Local connection & optional API Key", "本地连接测试（API Key 可选）", coordinator.settings.language)
                                   : ServiceGuide.text("API Key & connection test", "API Key 与连接测试", coordinator.settings.language))
+                               : embeddingLayout ? ServiceGuide.text("API Key & connection test", "API Key 与连接测试", coordinator.settings.language)
                                : "API Key",
                                systemImage: requiresKey ? "key" : "desktopcomputer", tone: requiresKey ? .warning : .accent, status: analysisCardStatus) {
                     fields
@@ -224,12 +244,19 @@ struct CredentialEditor: View {
         .confirmationDialog(t("Remove this service's saved key?"), isPresented: $confirmingRemoval) {
             Button(t("Remove"), role: .destructive) {
                 Task {
-                    resetConnectionTest(); saving = true; showKeyCheck = false; coordinator.clearCredentialCheckFeedback(analysis: analysis); defer { saving = false }
-                    do { try await coordinator.removeCredential(analysis: analysis); message = "Saved key removed." }
+                    resetConnectionTest(); saving = true; showKeyCheck = false; coordinator.clearCredentialCheckFeedback(analysis: analysis, place: place); defer { saving = false }
+                    do { try await coordinator.removeCredential(analysis: analysis, place: place); message = "Saved key removed." }
                     catch { message = error.localizedDescription }
                 }
             }
             Button(t("Cancel"), role: .cancel) {}
+        } message: {
+            let others = isOpenAIPlace ? coordinator.placesSyncing(from: keySource, excluding: place) : []
+            if !others.isEmpty {
+                let names = others.map { "「" + $0.title(coordinator.settings.language) + "」" }.joined(separator: "、")
+                Text(ServiceGuide.text("\(others.map { $0.title(.english) }.joined(separator: " and ")) also use this key and will stop working until they have one.",
+                                       "\(names)也在同步此密钥，移除后它们将无法使用，直到重新配置。", coordinator.settings.language))
+            }
         }
         .onAppear { editorVisible = true }
         .onDisappear { editorVisible = false; value = ""; editing = false; resetConnectionTest() }
@@ -243,12 +270,14 @@ struct CredentialEditor: View {
         .onChange(of: available) { _, newValue in if !newValue { resetConnectionTest() } }
         .onChange(of: analysisConnectionIdentity) { _, _ in if analysisLayout { resetConnectionTest() } }
         .onChange(of: coordinator.answerCredentialRevision) { _, revision in if revision != testedCredentialRevision { resetConnectionTest() } }
-        .onChange(of: credentialIdentity) { _, _ in resetConnectionTest(); showKeyCheck = false; coordinator.clearCredentialCheckFeedback(analysis: analysis); message = ""; value = ""; editing = false }
+        .onChange(of: credentialIdentity) { _, _ in resetConnectionTest(); showKeyCheck = false; coordinator.clearCredentialCheckFeedback(analysis: analysis, place: place); message = ""; value = ""; editing = false }
     }
     private var fields: some View {
             VStack(alignment: .leading, spacing: onboarding ? 10 : 14) {
-                if analysisLayout && coordinator.settings.isOpenAIAnalysis { keySourcePicker }
-                if !onboarding && statusBesideButtons {
+                if isOpenAIPlace { keySourcePicker }
+                if synced {
+                    syncedRow
+                } else if !onboarding && statusBesideButtons {
                     // Status on the left, actions on the right; the actions drop below as a group
                     // when the card is too narrow, instead of the row breaking apart.
                     ViewThatFits(in: .horizontal) {
@@ -265,13 +294,24 @@ struct CredentialEditor: View {
                         }
                     }
                 } else if !onboarding {
-                    CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout)
-                    if editing || (!available && !needsAuthorization) {
-                        SecureField(t(available ? "Enter a replacement key" : "Enter a key to save in Keychain"), text: $value)
-                            .textFieldStyle(.roundedBorder).focused($credentialFocused).accessibilityIdentifier("credential-input")
+                    // No key yet, or replacing one: the field and its Save sit on one row.
+                    CredentialStatus(coordinator: coordinator, analysis: analysis, embedding: embeddingLayout, compact: available)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 10) {
+                            keyField.frame(minWidth: 240)
+                            HStack(spacing: 10) { actionButtons }
+                                .buttonStyle(.bordered).lineLimit(1).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            keyField
+                            HStack(spacing: 10) { actionButtons }
+                                .buttonStyle(.bordered).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
-                if onboarding {
+                if synced {
+                    EmptyView()
+                } else if onboarding {
                     if editing || (!available && !needsAuthorization) {
                         HStack(alignment: .center, spacing: 10) {
                             SecureField(t(available ? "Enter a replacement key" : "Enter a key to save in Keychain"), text: $value)
@@ -303,11 +343,6 @@ struct CredentialEditor: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                } else if !statusBesideButtons {
-                    HStack(spacing: 10) { actionButtons }
-                    .buttonStyle(.bordered)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if hasConnectionTest, let failure = effectiveFailure, !connectionBusy {
                     if onboarding {
@@ -346,50 +381,103 @@ struct CredentialEditor: View {
                     Text(ServiceGuide.text("Check key confirms the saved key is accessible in this Mac’s Keychain.", "检查密钥会确认本机钥匙串中的密钥能否读取；", coordinator.settings.language)
                          + (analysisLayout ? (coordinator.settings.language.usesChinese ? "" : " ") + ServiceGuide.text("Testing sends one short example question, without your conversation or documents, and may incur API charges.", "测试仅发送一条简短示例问题，不附带对话或资料，可能产生 API 费用。", coordinator.settings.language) : ""))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                } else if analysisLayout {
-                    Text(ServiceGuide.text("Saved only in macOS Keychain on this Mac, isolated per provider. Testing sends one short example question without your conversation or documents and may incur API charges.",
-                                           "密钥仅保存于本机 macOS 钥匙串并按服务商独立隔离；测试仅发送一条简短示例问题（不附带对话或资料），可能产生少量 API 费用。",
-                                           coordinator.settings.language))
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(liveLayout
-                         ? ServiceGuide.text("Saved in macOS Keychain on this Mac. Each provider's key is managed separately.", "密钥保存在本机 macOS 钥匙串，各服务商密钥独立管理。", coordinator.settings.language)
-                         : t("Saved securely on this Mac and reused on launch."))
+                    // One wording for every key card: where the key lives, how OpenAI keys sync,
+                    // and (where a test exists) what testing sends.
+                    let lang = coordinator.settings.language
+                    let storage = isOpenAIPlace
+                        ? ServiceGuide.text("Saved only in this Mac's Keychain. An OpenAI key saved in one place can be synced by the others without copying it.",
+                                            "密钥仅保存在本机 macOS 钥匙串；任一处保存的 OpenAI 密钥，其他两处可直接同步使用，不会复制。", lang)
+                        : ServiceGuide.text("Saved only in this Mac's Keychain, separately for each provider.", "密钥仅保存在本机 macOS 钥匙串，各服务商独立保存。", lang)
+                    let test = analysisLayout
+                        ? ServiceGuide.text(" Testing sends one short example question, without your conversation or documents, and may incur API charges.",
+                                            "测试仅发送一条简短示例问题，不附带对话或资料，可能产生少量 API 费用。", lang)
+                        : ""
+                    Text(storage + test)
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
     }
-    /// Settings › Analysis & answers with a saved key and no key being typed: one status + actions row.
+    /// Settings with a saved key and nothing being typed: one status + actions row.
     private var statusBesideButtons: Bool {
-        analysisLayout && !onboarding && !editing && (available || needsAuthorization)
+        !onboarding && !editing && (available || needsAuthorization)
     }
-    /// OpenAI answers can reuse the speech recognition key. Shown as the key's source, beside the
-    /// key, with the reason when sharing is not possible (instead of a greyed-out checkbox).
+    private var keyField: some View {
+        SecureField(t(available ? "Enter a replacement key" : "Enter a key to save in Keychain"), text: $value)
+            .textFieldStyle(.roundedBorder).focused($credentialFocused)
+            .onSubmit { if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { save() } }
+            .accessibilityIdentifier("credential-input")
+    }
+    /// Each OpenAI place keeps its own key or reads another place's ("sync from"). Places that
+    /// have no key yet are listed but disabled, so the choice is visible before it is possible.
     private var keySourcePicker: some View {
         let lang = coordinator.settings.language
-        let shared = coordinator.settings.reasoningService == .sharedOpenAI
+        let others = OpenAIKeySlot.allCases.filter { $0 != place }
         return HStack(alignment: .center, spacing: 10) {
             Text(ServiceGuide.text("Key source", "密钥来源", lang)).foregroundStyle(.secondary).fixedSize()
-            Picker(ServiceGuide.text("Key source", "密钥来源", lang), selection: Binding(
-                get: { shared },
-                set: { coordinator.settings.selectAnalysisService($0 && coordinator.hasAPIKey ? .sharedOpenAI : .separateOpenAI) })) {
-                Text(ServiceGuide.text("Separate key", "单独密钥", lang)).tag(false)
-                Text(ServiceGuide.text("Speech recognition key", "与语音识别共用", lang)).tag(true)
+            Menu {
+                Button { coordinator.settings.setOpenAIKeySource(place, for: place) } label: {
+                    if keySource == place { Label(ServiceGuide.text("Own key", "单独密钥", lang), systemImage: "checkmark") }
+                    else { Text(ServiceGuide.text("Own key", "单独密钥", lang)) }
+                }
+                Section(ServiceGuide.text("Sync an OpenAI key saved elsewhere", "同步已在别处保存的 OpenAI 密钥", lang)) {
+                    ForEach(others) { slot in
+                        let saved = coordinator.savedOpenAIKeySlots.contains(slot)
+                        Button { coordinator.settings.setOpenAIKeySource(slot, for: place) } label: {
+                            let title = ServiceGuide.text("From ", "同步自「", lang) + slot.title(lang) + ServiceGuide.text("", "」", lang)
+                                + (saved ? "" : ServiceGuide.text(" · no key yet", " · 尚未保存", lang))
+                            if keySource == slot { Label(title, systemImage: "checkmark") } else { Text(title) }
+                        }
+                        .disabled(!saved && keySource != slot)
+                    }
+                }
+            } label: {
+                Label(keySource == place ? ServiceGuide.text("Own key", "单独密钥", lang)
+                                         : ServiceGuide.text("From ", "同步自「", lang) + keySource.title(lang) + ServiceGuide.text("", "」", lang),
+                      systemImage: keySource == place ? "key" : "link")
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-            .disabled(!coordinator.hasAPIKey && !shared)
-            .accessibilityIdentifier("analysis-share-openai-key")
-            if !coordinator.hasAPIKey {
-                Text(ServiceGuide.text("Speech recognition has no OpenAI key to share.", "语音识别未配置 OpenAI 密钥，暂不能共用。", lang))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            .fixedSize()
+            .disabled(connectionBusy || saving)
+            .accessibilityIdentifier(analysis ? "analysis-share-openai-key" : "openai-key-source-" + place.rawValue)
             Spacer(minLength: 0)
         }
         .font(.system(size: 12))
     }
+    /// A place that syncs another place's key shows where it comes from; the key itself is managed
+    /// (replaced, removed) only where it is saved.
+    private var syncedRow: some View {
+        let lang = coordinator.settings.language
+        let source = "「" + keySource.title(lang) + "」"
+        let sourceEN = keySource.title(.english)
+        let status = VStack(alignment: .leading, spacing: 3) {
+            Text(available ? ServiceGuide.text("Using the key saved in \(sourceEN)", "正在使用\(source)中保存的密钥", lang)
+                 : needsAuthorization ? ServiceGuide.text("\(sourceEN)'s key needs authorization", "\(source)的密钥需要授权", lang)
+                 : ServiceGuide.text("\(sourceEN) has no key saved", "\(source)尚未保存密钥", lang))
+                .font(.headline)
+            Text(available ? ServiceGuide.text("Replace or remove it there; changes apply here at once.", "在那里更换或移除，此处随之更新。", lang)
+                 : ServiceGuide.text("Save a key there, or choose Own key above.", "请先在那里保存密钥，或在上方改用单独密钥。", lang))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        let icon = Image(systemName: available ? "link.circle.fill" : "exclamationmark.circle")
+            .font(.title2).foregroundStyle(available ? LC.success : LC.warning)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                icon; status.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 16)
+                HStack(spacing: 10) { actionButtons }.buttonStyle(.bordered).lineLimit(1).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 12) { icon; status }
+                HStack(spacing: 10) { actionButtons }.buttonStyle(.bordered).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityIdentifier("openai-key-synced")
+    }
     @ViewBuilder private var actionButtons: some View { actionButtons(showInlineFeedback: true) }
     @ViewBuilder private func actionButtons(showInlineFeedback: Bool) -> some View {
-                    if editing || (!available && !needsAuthorization) {
+                    if synced {
+                        EmptyView()
+                    } else if editing || (!available && !needsAuthorization) {
                         Button(liveLayout || embeddingLayout ? ServiceGuide.text("Save and verify", "保存并验证", coordinator.settings.language) : ServiceGuide.text("Save to Keychain", "保存到钥匙串", coordinator.settings.language)) { save() }
                             .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || checking || connectionBusy || coordinator.isMock)
                         if available || needsAuthorization { Button(t("Cancel")) { editing = false; value = "" } }
@@ -399,7 +487,7 @@ struct CredentialEditor: View {
                     }
                     Button(t(needsAuthorization ? "Authorize saved key" : "Check key")) {
                         showKeyCheck = true; message = ""
-                        _ = analysis ? coordinator.refreshAnalysisKeyState(interactive: true) : coordinator.refreshKeyState(interactive: true)
+                        refreshKey(interactive: true)
                     }.disabled(checking || saving || connectionBusy).accessibilityIdentifier("credential-check-saved")
                     .popover(isPresented: $showKeyCheck, arrowEdge: .top) {
                         CredentialCheckResultView(feedback: checkFeedback ?? .checking, language: coordinator.settings.language) {
@@ -424,7 +512,7 @@ struct CredentialEditor: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    if available || needsAuthorization { Button(t("Remove"), role: .destructive) { confirmingRemoval = true }.disabled(saving || checking || connectionBusy || coordinator.isMock) }
+                    if !synced && (available || needsAuthorization) { Button(t("Remove"), role: .destructive) { confirmingRemoval = true }.disabled(saving || checking || connectionBusy || coordinator.isMock) }
                     }
     private func resetConnectionTest() {
         connectionTestID = UUID(); connectionTestTask?.cancel(); connectionTestTask = nil
@@ -451,10 +539,10 @@ struct CredentialEditor: View {
     }
     private func save() {
         resetConnectionTest()
-        let key = value; value = ""; saving = true; showKeyCheck = false; coordinator.clearCredentialCheckFeedback(analysis: analysis)
+        let key = value; value = ""; saving = true; showKeyCheck = false; coordinator.clearCredentialCheckFeedback(analysis: analysis, place: place)
         Task {
             defer { saving = false }
-            do { try await coordinator.saveCredential(key, analysis: analysis); editing = false; message = "Saved in macOS Keychain."
+            do { try await coordinator.saveCredential(key, analysis: analysis, place: place); editing = false; message = "Saved in macOS Keychain."
                 if liveLayout && editorVisible { testConnection() }
             }
             catch { message = error.localizedDescription }

@@ -226,8 +226,8 @@ extension SettingsView {
             if coordinator.settings.embeddingService == .local {
                 LocalModelCard(manager: coordinator.localModels, kind: .embedding, language: coordinator.settings.language, locked: locked || coordinator.isIndexing || coordinator.answerIsRunning, remove: { coordinator.removeLocalModel(.embedding) })
             } else {
-                Text(t("Extracted document text and retrieval queries are sent to OpenAI Embeddings using the shared OpenAI credential.")).font(.callout).foregroundStyle(.secondary)
-                if !coordinator.hasAPIKey {
+                Text(b("Extracted document text and retrieval queries are sent to OpenAI Embeddings.", "提取的文档文本和检索查询会发送到 OpenAI Embeddings。")).font(.callout).foregroundStyle(.secondary)
+                if !coordinator.hasIndexKey {
                     Text(b("No OpenAI key configured for remote indexing. Use local \(LocalModelKind.embeddingName) to index without a key. Your answer model configuration is separate.", "远程索引尚未配置 OpenAI Key。可切回本地 \(LocalModelKind.embeddingName) 免密钥建立索引。回答模型在「分析与回答」中单独配置。")).font(.callout)
                 } else if case .failed = coordinator.embeddingVerification {
                     Text(b("Remote indexing failed. You can switch to local \(LocalModelKind.embeddingName). This check only tests knowledge indexing.", "远程索引连接失败，可切回本地 \(LocalModelKind.embeddingName)。本次检查仅针对知识库索引，不代表回答服务连接失败。")).font(.callout)
@@ -270,7 +270,7 @@ extension SettingsView {
             }
             await coordinator.verifyEmbeddingIfNeeded()
         }
-        .onChange(of: coordinator.hasAPIKey) { _, available in
+        .onChange(of: coordinator.hasIndexKey) { _, available in
             if available { Task { await coordinator.verifyEmbeddingIfNeeded() } }
         }
     }
@@ -279,7 +279,7 @@ extension SettingsView {
             OnboardingAnswerConfiguration(coordinator: coordinator, settingsStyle: true,
                                           status: readiness[.answers].badge(coordinator.settings.language))
             if (try? coordinator.settings.analysisCredentialReference()) != nil {
-                CredentialEditor(coordinator: coordinator, analysis: coordinator.settings.reasoningService != .sharedOpenAI, analysisLayout: true)
+                CredentialEditor(coordinator: coordinator, analysis: true, analysisLayout: true)
                     .id(try? coordinator.settings.analysisCredentialReference().account)
             }
             LCSettingsCard(b("Answer style", "回答风格"), systemImage: "text.quote", tone: .pink) {
@@ -451,6 +451,6 @@ extension SettingsView {
     var knowledgeConfigured: Bool {
         coordinator.settings.embeddingService == .local
             ? localModels.embeddingVerification.isReady
-            : coordinator.hasAPIKey && coordinator.embeddingVerification.isReady
+            : coordinator.hasIndexKey && coordinator.embeddingVerification.isReady
     }
 }

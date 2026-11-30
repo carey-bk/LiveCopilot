@@ -58,6 +58,11 @@ struct AppSettings: Codable, Equatable {
     var showMenuBarIcon = true
     var excludeOverlayFromCapture = false
     var reasoningService = ReasoningService.sharedOpenAI
+    /// Where speech recognition, knowledge indexing and (OpenAI) answers read their OpenAI key.
+    /// Defaults keep the historical behaviour: indexing used the speech recognition key.
+    var speechKeySource = OpenAIKeySlot.speech
+    var indexKeySource = OpenAIKeySlot.speech
+    var answersKeySource = OpenAIKeySlot.answers
     var transcriptFontSize = 12.0
     /// Rows the overlay transcript shows when expanded; collapsed always shows two.
     var transcriptExpandedLines = 6
@@ -111,6 +116,7 @@ struct AppSettings: Codable, Equatable {
         case geminiConnection, openRouterConnection, groqConnection, cerebrasConnection, ollamaConnection, volcengineConnection, siliconFlowConnection
         case listeningService, liveSpeechLanguage, appleSpeechLanguage, embeddingService, overlayAutoHeight, overlayEdgeHide
         case liveModel, reasoningModel, embeddingModel, reasoningEffort, openAIProcessing, mode, scenario, automaticSuggestions, includeConversation, retrievalCount, language, background, excludeOverlayFromCapture, reasoningService, anthropicModel, anthropicEffort, deepSeekModel, deepSeekEffort, compatibleBaseURL, compatiblePath, compatibleModel
+        case speechKeySource, indexKeySource, answersKeySource
     }
     init(from decoder: Decoder) throws {
         self.init()
@@ -155,6 +161,9 @@ struct AppSettings: Codable, Equatable {
         showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? showMenuBarIcon
         excludeOverlayFromCapture = (try? c.decodeIfPresent(Bool.self, forKey: .excludeOverlayFromCapture)) ?? excludeOverlayFromCapture
         reasoningService = (try? c.decodeIfPresent(ReasoningService.self, forKey: .reasoningService)) ?? reasoningService
+        speechKeySource = (try? c.decodeIfPresent(OpenAIKeySlot.self, forKey: .speechKeySource)) ?? speechKeySource
+        indexKeySource = (try? c.decodeIfPresent(OpenAIKeySlot.self, forKey: .indexKeySource)) ?? indexKeySource
+        answersKeySource = (try? c.decodeIfPresent(OpenAIKeySlot.self, forKey: .answersKeySource)) ?? answersKeySource
         anthropicModel = (try? c.decodeIfPresent(String.self, forKey: .anthropicModel)) ?? anthropicModel
         anthropicEffort = (try? c.decodeIfPresent(String.self, forKey: .anthropicEffort)) ?? anthropicEffort
         deepSeekModel = (try? c.decodeIfPresent(String.self, forKey: .deepSeekModel)) ?? deepSeekModel
