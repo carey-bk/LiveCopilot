@@ -8,13 +8,13 @@
 
 A native macOS assistant for interviews, meetings and academic discussions. LiveCopilot transcribes speech, retrieves relevant passages from your documents and streams answer suggestions in a floating window. You can also type a question without starting the microphone.
 
-[Download 2.12](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.12) · [Product website](https://carey-bk.github.io/LiveCopilot/en/) · [Release notes](docs/releases/2.12.md)
+[Download 2.14](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.14) · [Product website](https://carey-bk.github.io/LiveCopilot/en/) · [Release notes](docs/releases/2.14.md)
 
 ## Download and requirements
 
-**2.12 · 538 MB · Universal macOS app · Developer ID signed and Apple notarized**
+**2.14 · 539 MB · Universal macOS app · Developer ID signed and Apple notarized**
 
-[Download DMG from GitHub](https://github.com/carey-bk/LiveCopilot/releases/download/v2.12/LiveCopilot-2.12-macOS-universal.dmg) · [Baidu Netdisk mirror](https://pan.baidu.com/s/1oMcGKhPmuOY7KXkb4NiTVQ?pwd=0211) · [Quark Netdisk mirror](https://pan.quark.cn/s/5548f7b59bfc) · [Release page and checksums](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.12)
+[Download DMG from GitHub](https://github.com/carey-bk/LiveCopilot/releases/download/v2.14/LiveCopilot-2.14-macOS-universal.dmg) · [Baidu Netdisk mirror](https://pan.baidu.com/s/1oMcGKhPmuOY7KXkb4NiTVQ?pwd=0211) · [Quark Netdisk mirror](https://pan.quark.cn/s/5548f7b59bfc) · [Release page and checksums](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.14)
 
 | Component | Requirement |
 |---|---|
@@ -25,28 +25,28 @@ A native macOS assistant for interviews, meetings and academic discussions. Live
 
 The installer **includes the Arctic retrieval model and the Laya trigger model**, so searching your documents and automatic triggering need no model download. The optional local speech models are downloaded in the setup guide or Settings → Services: Zipformer about **200 MB**, Paraformer about **238 MB**; on macOS 26, Apple on-device speech needs no LiveCopilot download. No separate Python, Ollama or Docker installation is needed. Local models use disk space and your Mac's memory and compute.
 
-Open the DMG, drag LiveCopilot into Applications and launch it there. Existing users can choose **LiveCopilot → Check for Updates…** in the application menu: 2.11 downloads a 2.1 MB delta and 2.10.0 a 3.7 MB delta; older versions download the full installer. From 2.12, updates switch to a Hong Kong mirror when GitHub cannot be reached. Normal upgrades preserve settings, API keys, documents and history. Documents indexed with the earlier BGE-M3 model are re-indexed with Arctic automatically when their original files are available.
+Open the DMG, drag LiveCopilot into Applications and launch it there. Existing users can choose **LiveCopilot → Check for Updates…** in the application menu: 2.12 downloads a 3.0 MB delta, 2.11 a 3.4 MB delta and 2.10.0 a 4.6 MB delta; older versions download the full installer. From 2.12, updates switch to a Hong Kong mirror when GitHub cannot be reached. Normal upgrades preserve settings, API keys, documents and history. Documents indexed with the earlier BGE-M3 model are re-indexed with Arctic automatically when their original files are available.
 
-## What’s new in 2.12?
+## What’s new in 2.14?
 
-- Fixed: with many answers, the overlay could freeze for minutes (affected 2.10 and 2.11).
-- Overlay tips light up what they point at and dim the rest of the window.
-- Report a problem packs the app log, freeze records and macOS reports into a ZIP you can review, then opens an email to the author with it attached. When the app stops responding for more than 3 seconds, it records where it was stuck.
-- In-app updates try GitHub first and switch to a Hong Kong mirror when GitHub cannot be reached; the download page link opens the website's download section.
-- The setup guide's answer-service step fits without scrolling; the built-in Arctic model no longer shows download wording.
+- More answer models: Claude (native Anthropic API), Gemini, Doubao, SiliconFlow, OpenRouter, Groq, Cerebras and local Ollama; OpenAI, Kimi, Qwen and GLM updated to their latest models.
+- Redesigned Analysis & answers settings: a grouped provider menu, model settings on one row, and a three-cell strip for time to first token, speed and price.
+- One OpenAI key can serve speech recognition, document indexing and answers: each place keeps its own key or syncs another.
+- Starting again after Stop continues the session; ↻ or quitting ends it. Follow-up now suggests a question for you to ask the other side.
+- Less speaker echo shown as your own speech; a global shortcut starts and stops listening.
 
-Full notes: [docs/releases/2.12.md](docs/releases/2.12.md).
+Full notes: [docs/releases/2.14.md](docs/releases/2.14.md).
 
 ## Start your first conversation
 
 1. **Install and open the setup guide.** The six-step guide walks you through choosing an input mode, preparing speech recognition and testing your answer service. The guide can be reopened from Overview in Settings.
 2. **Prepare speech recognition.** On macOS 26, Apple on-device speech is the default. For Chinese/English you can also download the local Zipformer. Arctic for document retrieval and Laya for automatic triggering on Apple Silicon are already included.
-3. **Connect your analysis service.** Choose OpenAI, DeepSeek, Qwen, GLM, Kimi or a compatible streaming Chat Completions endpoint, then save your API key.
+3. **Connect your analysis service.** Choose OpenAI, Claude, Gemini, DeepSeek, Qwen, GLM, Kimi, Doubao, SiliconFlow, OpenRouter, Groq, Cerebras, local Ollama or a compatible streaming Chat Completions endpoint, then save your API key.
 4. **Add context if needed.** Import PDF, Markdown, TXT or DOCX into Knowledge. Scanned PDFs need OCR first. Rebuild document indexes after changing the embedding model.
 5. **Listen or type.** In-person mode uses the microphone; remote-meeting mode captures system audio with an optional microphone. Grant the relevant macOS permissions. You can also type with listening off.
 6. **Review the session.** Read answers and source passages in the floating window, then revisit questions, answers and citations in History.
 
-`⌥H` shows or hides the floating window. Answer, recap and follow-up shortcuts are configurable. Always review important facts and citations.
+`⌥H` shows or hides the floating window; `⌃⌥L` starts or stops listening. Answer, recap and follow-up shortcuts are configurable. Always review important facts and citations.
 
 ## Choose where processing happens
 

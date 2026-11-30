@@ -8,13 +8,13 @@
 
 面向面試、會議和學術答辯的原生 macOS 助手。LiveCopilot 即時轉錄語音，檢索個人文件中的相關資料，並在懸浮窗中串流呈現回答建議。也可以不開麥，直接輸入問題。
 
-[下載 2.12](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.12) · [產品介紹](https://carey-bk.github.io/LiveCopilot/zh-Hant/) · [版本說明](docs/releases/2.12.md)
+[下載 2.14](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.14) · [產品介紹](https://carey-bk.github.io/LiveCopilot/zh-Hant/) · [版本說明](docs/releases/2.14.md)
 
 ## 下載與使用要求
 
-**2.12 · 安裝檔 538 MB · macOS 通用版本 · Developer ID 簽名與 Apple 公證**
+**2.14 · 安裝檔 539 MB · macOS 通用版本 · Developer ID 簽名與 Apple 公證**
 
-[從 GitHub 下載安裝檔](https://github.com/carey-bk/LiveCopilot/releases/download/v2.12/LiveCopilot-2.12-macOS-universal.dmg) · [百度網盤備用下載](https://pan.baidu.com/s/1oMcGKhPmuOY7KXkb4NiTVQ?pwd=0211) · [夸克網盤備用下載](https://pan.quark.cn/s/5548f7b59bfc) · [GitHub 發佈頁與驗證值](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.12)
+[從 GitHub 下載安裝檔](https://github.com/carey-bk/LiveCopilot/releases/download/v2.14/LiveCopilot-2.14-macOS-universal.dmg) · [百度網盤備用下載](https://pan.baidu.com/s/1oMcGKhPmuOY7KXkb4NiTVQ?pwd=0211) · [夸克網盤備用下載](https://pan.quark.cn/s/5548f7b59bfc) · [GitHub 發佈頁與驗證值](https://github.com/carey-bk/LiveCopilot/releases/tag/v2.14)
 
 | 功能 | 使用要求 |
 |---|---|
@@ -25,28 +25,28 @@
 
 安裝檔**已內建 Arctic 檢索模型和 Laya 自動觸發模型**，檢索資料和自動觸發都無需另外下載模型。本地語音識別模型可在首次引導或「設定 → 服務」中按需下載：Zipformer 約 **200 MB**、Paraformer 約 **238 MB**；macOS 26 上的 Apple 本機語音識別無需透過 LiveCopilot 下載。無需另外安裝 Python、Ollama 或 Docker。本地模型會佔用磁碟空間以及本機記憶體和計算資源。
 
-打開 DMG，將 LiveCopilot 拖入「應用程式」後啟動。已有使用者可以從應用程式選單選擇「LiveCopilot → 檢查更新…」：2.11 只需下載 2.1 MB、2.10.0 只需下載 3.7 MB 的增量更新，更早的版本下載完整安裝檔。從 2.12 起，連不上 GitHub 時更新會自動改用香港鏡像。正常升級保留設定、API Key、文件和歷史；以舊 BGE-M3 模型建立的資料索引，在原檔案仍在時會自動以 Arctic 重建。
+打開 DMG，將 LiveCopilot 拖入「應用程式」後啟動。已有使用者可以從應用程式選單選擇「LiveCopilot → 檢查更新…」：2.12 只需下載 3.0 MB、2.11 只需 3.4 MB、2.10.0 只需 4.6 MB 的增量更新，更早的版本下載完整安裝檔。從 2.12 起，連不上 GitHub 時更新會自動改用香港鏡像。正常升級保留設定、API Key、文件和歷史；以舊 BGE-M3 模型建立的資料索引，在原檔案仍在時會自動以 Arctic 重建。
 
-## 2.12 更新了什麼？
+## 2.14 更新了什麼？
 
-- 修復：回答較多時懸浮視窗可能卡死幾分鐘（2.10 和 2.11 都受影響）。
-- 懸浮視窗的使用提示改為區域高亮：提示指向的位置保持明亮，其餘區域變暗。
-- 「回報問題」會把執行日誌、卡頓記錄和系統報告打包成可預覽的 ZIP，並開啟一封已附上 ZIP 的郵件寄給作者；軟體卡住超過 3 秒時會自動記錄卡在哪裡。
-- 應用程式內更新優先連線 GitHub，連不上時自動改用香港鏡像；更新失敗時的連結改為官網下載區。
-- 新手引導的回答服務頁不再超出視窗；內建的 Arctic 模型不再顯示下載說明。
+- 更多回答模型：新增 Claude（Anthropic 原生介面）、Gemini、豆包、矽基流動、OpenRouter、Groq、Cerebras 和本機 Ollama；OpenAI、Kimi、通義千問、GLM 更新到最新型號。
+- 重做「分析與回答」設定：服務商分組下拉選單，模型參數放在同一列，首 Token 延遲、生成速度和價格以三格指標呈現。
+- 一個 OpenAI 金鑰可以同時用於語音識別、知識庫索引和回答：每處可單獨儲存，也可同步另一處的金鑰。
+- 停止後再開始會接著上一輪繼續，按 ↻ 或結束程式才結束；「追問」改為建議你向對方提出的問題。
+- 揚聲器回聲被識別成「我」的情況進一步減少；新增開始／停止監聽的全域快速鍵。
 
-完整說明：[docs/releases/2.12.md](docs/releases/2.12.md)。
+完整說明：[docs/releases/2.14.md](docs/releases/2.14.md)。
 
 ## 開始第一次對話
 
 1. **安裝並打開引導。** 六步驟引導會帶你選擇輸入方式、準備語音識別並測試回答服務。日後可在設定的「概覽」中重新開啟。
 2. **準備語音識別。** macOS 26 上預設使用 Apple 本機語音識別；中英雙語也可以下載本地 Zipformer。文件檢索用的 Arctic 和 Apple Silicon 上自動觸發用的 Laya 均已內建。
-3. **連接分析服務。** 選擇 OpenAI、DeepSeek、Qwen、GLM、Kimi 或相容串流 Chat Completions 的服務，保存自己的 API Key。
+3. **連接分析服務。** 選擇 OpenAI、Claude、Gemini、DeepSeek、Qwen、GLM、Kimi、豆包、矽基流動、OpenRouter、Groq、Cerebras、本機 Ollama 或相容串流 Chat Completions 的服務，保存自己的 API Key。
 4. **按需添加資料。** 知識庫支援 PDF、Markdown、TXT、DOCX。掃描版 PDF 請先 OCR；更換向量模型後重建文件索引。
 5. **開始監聽或直接輸入。** 現場模式使用麥克風；遠端會議模式採集系統音訊並可選用麥克風。按提示授予 macOS 權限，也可保持監聽關閉、手動提問。
 6. **回看完整會話。** 在懸浮窗閱讀回答和來源，結束後到歷史記錄查看問題、回答及引用。
 
-`⌥H` 顯示或隱藏懸浮窗；生成回答、總結、追問快捷鍵可自訂。重要事實和引用請自行核對。
+`⌥H` 顯示或隱藏懸浮窗，`⌃⌥L` 開始或停止監聽；生成回答、總結、追問快捷鍵可自訂。重要事實和引用請自行核對。
 
 ## 哪些處理在本機完成？
 
