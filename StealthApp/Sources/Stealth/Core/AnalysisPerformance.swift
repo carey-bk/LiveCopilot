@@ -15,8 +15,9 @@ enum AnalysisMetricTier: Hashable {
     }
     static func price(_ output: Double?, currency: AnalysisCurrency) -> Self? {
         guard let output, output.isFinite, output >= 0 else { return nil }
+        // Rated in the provider's own quote currency: ≤¥10 / ≤$1.5 inexpensive, ≤¥70 / ≤$10 moderate.
         let low = currency == .cny ? 10.0 : 1.5
-        let high = currency == .cny ? 50.0 : 7.5
+        let high = currency == .cny ? 70.0 : 10.0
         return output <= low ? .inexpensive : output <= high ? .moderatePrice : .expensive
     }
     static func bounds(_ text: String) -> ClosedRange<Double>? {

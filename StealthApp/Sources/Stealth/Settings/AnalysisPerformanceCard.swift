@@ -204,12 +204,14 @@ struct AnalysisMetrics: View {
                                  "生成速度参考：很快 ≥100 tok/s；中等 ≥50 且 <100；较慢 <50。"))
     }
     private var priceTier: some View {
-        tierLabel(price.flatMap { AnalysisMetricTier.price($0.output, currency: $0.currency) },
-                  explanation: price?.currency == .cny
-                    ? b("Rated by output price per million tokens: inexpensive ≤¥10; moderate >¥10–50; expensive >¥50.",
-                        "按每百万输出 Token 单价分档：便宜 ≤¥10；适中 >¥10–50；昂贵 >¥50。")
-                    : b("Rated by output price per million tokens: inexpensive ≤$1.5; moderate >$1.5–7.5; expensive >$7.5.",
-                        "按每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–7.5；昂贵 >$7.5。"))
+        // Rated on the provider's original quote, not the converted display amount, so a model's
+        // tier does not change with the display currency.
+        tierLabel(price.flatMap { AnalysisMetricTier.price($0.quote.output, currency: $0.quote.currency) },
+                  explanation: price?.quote.currency == .cny
+                    ? b("Rated by the provider's output price per million tokens (CNY quote): inexpensive ≤¥10; moderate >¥10–70; expensive >¥70.",
+                        "按服务商人民币报价的每百万输出 Token 单价分档：便宜 ≤¥10；适中 >¥10–70；昂贵 >¥70。")
+                    : b("Rated by the provider's output price per million tokens (USD quote): inexpensive ≤$1.5; moderate >$1.5–10; expensive >$10.",
+                        "按服务商美元报价的每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–10；昂贵 >$10。"))
     }
     /// The better and worse tier a range's two ends fall in (e.g. 1.4–2.3 s: fast and moderate).
     private func tierSpan(_ text: String, classify: (Double?) -> AnalysisMetricTier?) -> (AnalysisMetricTier, AnalysisMetricTier)? {

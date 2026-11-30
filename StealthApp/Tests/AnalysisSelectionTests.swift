@@ -615,7 +615,7 @@ private struct FailedServiceProbe: ReasoningProvider {
 }
 
 extension AnalysisSelectionTests {
-    func testMetricRatingBoundariesAndInvalidReferences() {
+    func testMetricRatingBoundariesAndInvalidReferences() throws {
         XCTAssertEqual(AnalysisMetricTier.latency(1.5), .fast)
         XCTAssertEqual(AnalysisMetricTier.latency(1.5001), .steady)
         XCTAssertEqual(AnalysisMetricTier.latency(3.5), .steady)
@@ -629,13 +629,20 @@ extension AnalysisSelectionTests {
         XCTAssertNil(AnalysisMetricTier.generation(0))
         XCTAssertNil(AnalysisMetricTier.latency(.infinity))
         XCTAssertNil(AnalysisMetricTier.generation(.nan))
-        for (currency, cheap, moderate) in [(AnalysisCurrency.cny, 10.0, 50.0), (.usd, 1.5, 7.5)] {
+        for (currency, cheap, moderate) in [(AnalysisCurrency.cny, 10.0, 70.0), (.usd, 1.5, 10.0)] {
             XCTAssertEqual(AnalysisMetricTier.price(cheap, currency: currency), .inexpensive)
             XCTAssertEqual(AnalysisMetricTier.price(cheap + 0.01, currency: currency), .moderatePrice)
             XCTAssertEqual(AnalysisMetricTier.price(moderate, currency: currency), .moderatePrice)
             XCTAssertEqual(AnalysisMetricTier.price(moderate + 0.01, currency: currency), .expensive)
             XCTAssertNil(AnalysisMetricTier.price(.nan, currency: currency))
         }
+        // Rated on the provider's quote, not the converted display: GPT-6.1 Terra (USD 5 output)
+        // stays moderate even when the Chinese interface shows it in CNY (about ¥67).
+        var settings = AppSettings(); settings.language = .simplifiedChinese
+        settings.selectRecommendedAnalysisService(.separateOpenAI); settings.selectAnalysisModel("gpt-6.1-terra")
+        let price = try XCTUnwrap(AnalysisPricing.display(settings))
+        XCTAssertEqual(price.quote.currency, .usd)
+        XCTAssertEqual(AnalysisMetricTier.price(price.quote.output, currency: price.quote.currency), .moderatePrice)
     }
 
     func testEstimatedRatingsDoNotInventAPointValueOrHideUncertainty() {
