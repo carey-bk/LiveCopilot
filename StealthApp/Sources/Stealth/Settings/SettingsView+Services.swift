@@ -134,11 +134,21 @@ extension SettingsView {
                 HStack {
                     Text(b("Custom terms", "自定义热词")).font(.callout)
                     Spacer()
-                    Text("\(coordinator.settings.professionalTerms.count) " + b("saved terms", "个词条 · 已保存"))
+                    Text(coordinator.settings.professionalTerms.isEmpty ? b("No terms yet", "尚未添加词条")
+                         : "\(coordinator.settings.professionalTerms.count) " + b("saved terms", "个词条 · 已保存"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 TextEditor(text: $professionalTermsDraft)
                     .font(.body).frame(height: 120).scrollContentBackground(.hidden)
+                    .overlay(alignment: .topLeading) {
+                        // A grey example of the format, shown only while empty; never saved as terms.
+                        if professionalTermsDraft.isEmpty {
+                            Text(ProfessionalTerms.examples.joined(separator: "\n"))
+                                .font(.body).foregroundStyle(.tertiary)
+                                .padding(.leading, 5).padding(.top, 0)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .padding(8).lcWell()
                     .accessibilityLabel(b("One professional term per line", "每行一个专业术语"))
                 Text(b("One term per line. Chinese, English, mixed-language terms and phrases with spaces are supported. Blank and duplicate entries are removed when saved.", "每行一个术语，支持中文、英文、中英混合及含空格的词组。保存时自动忽略空行和重复项。"))
@@ -147,11 +157,11 @@ extension SettingsView {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Spacer()
-                    Button(b("Restore examples", "恢复示例")) { professionalTermsDraft = ProfessionalTerms.examples.joined(separator: "\n") }
                     Button(b("Copy terms", "复制热词列表")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(coordinator.settings.professionalTerms.joined(separator: "\n"), forType: .string)
                     }
+                    .disabled(coordinator.settings.professionalTerms.isEmpty)
                 }
             }
         }
@@ -226,8 +236,8 @@ extension SettingsView {
             if coordinator.settings.embeddingService == .local {
                 LocalModelCard(manager: coordinator.localModels, kind: .embedding, language: coordinator.settings.language, locked: locked || coordinator.isIndexing || coordinator.answerIsRunning, remove: { coordinator.removeLocalModel(.embedding) })
             } else {
-                Text(t("Extracted document text and retrieval queries are sent to OpenAI Embeddings using the shared OpenAI credential.")).font(.callout).foregroundStyle(.secondary)
-                if !coordinator.hasAPIKey {
+                Text(b("Extracted document text and retrieval queries are sent to OpenAI Embeddings.", "提取的文档文本和检索查询会发送到 OpenAI Embeddings。")).font(.callout).foregroundStyle(.secondary)
+                if !coordinator.hasIndexKey {
                     Text(b("No OpenAI key configured for remote indexing. Use local \(LocalModelKind.embeddingName) to index without a key. Your answer model configuration is separate.", "远程索引尚未配置 OpenAI Key。可切回本地 \(LocalModelKind.embeddingName) 免密钥建立索引。回答模型在「分析与回答」中单独配置。")).font(.callout)
                 } else if case .failed = coordinator.embeddingVerification {
                     Text(b("Remote indexing failed. You can switch to local \(LocalModelKind.embeddingName). This check only tests knowledge indexing.", "远程索引连接失败，可切回本地 \(LocalModelKind.embeddingName)。本次检查仅针对知识库索引，不代表回答服务连接失败。")).font(.callout)
@@ -270,7 +280,7 @@ extension SettingsView {
             }
             await coordinator.verifyEmbeddingIfNeeded()
         }
-        .onChange(of: coordinator.hasAPIKey) { _, available in
+        .onChange(of: coordinator.hasIndexKey) { _, available in
             if available { Task { await coordinator.verifyEmbeddingIfNeeded() } }
         }
     }
@@ -279,7 +289,7 @@ extension SettingsView {
             OnboardingAnswerConfiguration(coordinator: coordinator, settingsStyle: true,
                                           status: readiness[.answers].badge(coordinator.settings.language))
             if (try? coordinator.settings.analysisCredentialReference()) != nil {
-                CredentialEditor(coordinator: coordinator, analysis: coordinator.settings.reasoningService != .sharedOpenAI, analysisLayout: true)
+                CredentialEditor(coordinator: coordinator, analysis: true, analysisLayout: true)
                     .id(try? coordinator.settings.analysisCredentialReference().account)
             }
             LCSettingsCard(b("Answer style", "回答风格"), systemImage: "text.quote", tone: .pink) {
@@ -451,6 +461,6 @@ extension SettingsView {
     var knowledgeConfigured: Bool {
         coordinator.settings.embeddingService == .local
             ? localModels.embeddingVerification.isReady
-            : coordinator.hasAPIKey && coordinator.embeddingVerification.isReady
+            : coordinator.hasIndexKey && coordinator.embeddingVerification.isReady
     }
 }

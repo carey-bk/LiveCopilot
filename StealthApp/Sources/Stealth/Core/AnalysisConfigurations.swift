@@ -55,7 +55,11 @@ struct FeaturedAnalysisConfiguration {
     let processing: AnalysisProcessing
     let english: String
     let chinese: String
-    var title: String { name + " · " + thinking.menuName + " · " + processing.name }
+    /// Processing tier (Standard / Fast) is an OpenAI choice; other providers have no tier to name.
+    var title: String {
+        let base = name + " · " + thinking.menuName
+        return service == .separateOpenAI || service == .sharedOpenAI ? base + " · " + processing.name : base
+    }
 }
 
 /// Offline, reviewed import of the owner's 58-row CSV. Estimates remain ranges;

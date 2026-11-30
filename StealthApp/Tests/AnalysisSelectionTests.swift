@@ -615,7 +615,7 @@ private struct FailedServiceProbe: ReasoningProvider {
 }
 
 extension AnalysisSelectionTests {
-    func testMetricRatingBoundariesAndInvalidReferences() {
+    func testMetricRatingBoundariesAndInvalidReferences() throws {
         XCTAssertEqual(AnalysisMetricTier.latency(1.5), .fast)
         XCTAssertEqual(AnalysisMetricTier.latency(1.5001), .steady)
         XCTAssertEqual(AnalysisMetricTier.latency(3.5), .steady)
@@ -629,13 +629,20 @@ extension AnalysisSelectionTests {
         XCTAssertNil(AnalysisMetricTier.generation(0))
         XCTAssertNil(AnalysisMetricTier.latency(.infinity))
         XCTAssertNil(AnalysisMetricTier.generation(.nan))
-        for (currency, cheap, moderate) in [(AnalysisCurrency.cny, 10.0, 50.0), (.usd, 1.5, 7.5)] {
+        for (currency, cheap, moderate) in [(AnalysisCurrency.cny, 10.0, 70.0), (.usd, 1.5, 10.0)] {
             XCTAssertEqual(AnalysisMetricTier.price(cheap, currency: currency), .inexpensive)
             XCTAssertEqual(AnalysisMetricTier.price(cheap + 0.01, currency: currency), .moderatePrice)
             XCTAssertEqual(AnalysisMetricTier.price(moderate, currency: currency), .moderatePrice)
             XCTAssertEqual(AnalysisMetricTier.price(moderate + 0.01, currency: currency), .expensive)
             XCTAssertNil(AnalysisMetricTier.price(.nan, currency: currency))
         }
+        // Rated on the provider's quote, not the converted display: GPT-6.1 Terra (USD 5 output)
+        // stays moderate even when the Chinese interface shows it in CNY (about ¥67).
+        var settings = AppSettings(); settings.language = .simplifiedChinese
+        settings.selectRecommendedAnalysisService(.separateOpenAI); settings.selectAnalysisModel("gpt-6.1-terra")
+        let price = try XCTUnwrap(AnalysisPricing.display(settings))
+        XCTAssertEqual(price.quote.currency, .usd)
+        XCTAssertEqual(AnalysisMetricTier.price(price.quote.output, currency: price.quote.currency), .moderatePrice)
     }
 
     func testEstimatedRatingsDoNotInventAPointValueOrHideUncertainty() {
@@ -1671,5 +1678,92 @@ private struct CredentialFailureTransport: HTTPTransport {
             continuation.yield("")
             continuation.finish()
         }
+    }
+}
+
+/// Each OpenAI place (speech recognition, analysis & answers, knowledge indexing) can keep its
+/// own key or sync another place's. Synthetic keys in an in-memory store; no real Keychain.
+final class OpenAIKeySharingTests: XCTestCase {
+    private actor FakeKeychain {
+        var items: [String: String] = [:]
+        func read(_ reference: CredentialReference) -> CredentialState { CredentialState(key: items[reference.service]) }
+        func save(_ value: String, _ reference: CredentialReference) { items[reference.service] = value }
+        func remove(_ reference: CredentialReference) { items[reference.service] = nil }
+    }
+
+    func testOldSettingsKeepTheirKeySourcesAndNewOnesRoundTrip() throws {
+        let shared = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"reasoningService":"sharedOpenAI"}"#.utf8))
+        XCTAssertEqual(shared.openAIKeySource(for: .answers), .speech, "the old shared choice syncs from speech recognition")
+        XCTAssertEqual(shared.openAIKeySource(for: .index), .speech, "indexing used the speech recognition key before")
+        XCTAssertEqual(shared.openAIKeySource(for: .speech), .speech)
+        XCTAssertEqual(try shared.analysisCredentialReference(), .live)
+        let separate = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"reasoningService":"separateOpenAI"}"#.utf8))
+        XCTAssertEqual(separate.openAIKeySource(for: .answers), .answers)
+        XCTAssertEqual(try separate.analysisCredentialReference(), .separateOpenAI)
+
+        var settings = AppSettings()
+        settings.selectAnalysisService(.separateOpenAI)
+        settings.setOpenAIKeySource(.index, for: .answers)
+        settings.setOpenAIKeySource(.answers, for: .speech)
+        settings.setOpenAIKeySource(.index, for: .index)
+        XCTAssertEqual(try settings.analysisCredentialReference(), .embeddingOpenAI)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(OpenAIKeySlot.allCases.map(decoded.openAIKeySource), [.answers, .index, .index])
+        settings.setOpenAIKeySource(.speech, for: .answers)
+        XCTAssertEqual(settings.reasoningService, .sharedOpenAI)
+        settings.setOpenAIKeySource(.answers, for: .answers)
+        XCTAssertEqual(settings.reasoningService, .separateOpenAI)
+        XCTAssertEqual(try settings.analysisCredentialReference(), .separateOpenAI)
+        XCTAssertEqual(Set(OpenAIKeySlot.allCases.map { $0.reference.service }).count, 3, "three distinct Keychain slots")
+    }
+
+    @MainActor func testAKeySavedInOnePlaceServesThePlacesThatSyncIt() async throws {
+        let keychain = FakeKeychain()
+        let suite = "LiveCopilot-KeySharing-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppCoordinator(mock: true, emitMockConversation: false, mockDefaults: defaults,
+                                 mockKnowledgeDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(suite),
+                                 credentialReader: { reference, _ in await keychain.read(reference) },
+                                 credentialSaver: { value, reference in await keychain.save(value, reference) },
+                                 credentialRemover: { reference in await keychain.remove(reference) })
+        app.settings.listeningService = .openAI
+        app.settings.embeddingService = .openAI
+        app.settings.selectAnalysisService(.separateOpenAI)
+        await app.refreshKeyState()?.value
+        await app.refreshIndexKeyState()?.value
+        await app.refreshAnalysisKeyState()?.value
+        XCTAssertFalse(app.hasAPIKey); XCTAssertFalse(app.hasIndexKey); XCTAssertFalse(app.hasAnalysisKey)
+
+        // Saved once in Analysis & answers.
+        try await app.saveCredential("synthetic-answers-key", analysis: true)
+        XCTAssertTrue(app.hasAnalysisKey)
+        XCTAssertEqual(app.savedOpenAIKeySlots, [.answers])
+        XCTAssertFalse(app.hasAPIKey, "speech keeps its own (empty) slot until it chooses to sync")
+
+        // Speech recognition and indexing sync it.
+        app.settings.setOpenAIKeySource(.answers, for: .speech)
+        app.settings.setOpenAIKeySource(.answers, for: .index)
+        await app.refreshKeyState()?.value
+        await app.refreshIndexKeyState()?.value
+        XCTAssertTrue(app.hasAPIKey); XCTAssertTrue(app.hasIndexKey)
+        XCTAssertEqual(Set(app.placesSyncing(from: .answers, excluding: .answers)), [.speech, .index])
+        let stored = await keychain.items
+        XCTAssertEqual(stored.count, 1, "syncing references the slot; the key is not copied")
+
+        // Removing it at the source empties every place that reads it, at once.
+        try await app.removeCredential(analysis: true)
+        XCTAssertFalse(app.hasAnalysisKey); XCTAssertFalse(app.hasAPIKey); XCTAssertFalse(app.hasIndexKey)
+        XCTAssertTrue(app.savedOpenAIKeySlots.isEmpty)
+
+        // Saving again in indexing's own slot does not touch places syncing elsewhere.
+        app.settings.setOpenAIKeySource(.index, for: .index)
+        try await app.saveCredential("synthetic-index-key", analysis: false, place: .index)
+        XCTAssertTrue(app.hasIndexKey)
+        XCTAssertFalse(app.hasAPIKey, "speech still syncs answers, which is empty")
+        XCTAssertEqual(app.savedOpenAIKeySlots, [.index])
+        let afterIndex = await keychain.items
+        XCTAssertEqual(afterIndex[CredentialReference.embeddingOpenAI.service], "synthetic-index-key")
+        await app.shutdown()
     }
 }

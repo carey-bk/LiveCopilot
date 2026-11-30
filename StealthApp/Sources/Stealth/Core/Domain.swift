@@ -25,7 +25,8 @@ enum ScenarioProfile: String, Codable, CaseIterable, Identifiable {
 struct AppSettings: Codable, Equatable {
     var listeningService = ListeningService.apple
     var liveSpeechLanguage = LiveSpeechLanguage.mixed
-    var professionalTerms = ProfessionalTerms.examples
+    /// The user's own hotwords. Empty by default: the examples are only a placeholder hint.
+    var professionalTerms: [String] = []
     var professionalTermsEnabled = false
     var appleSpeechLanguage = AppleSpeechLanguage.chinese
     var embeddingService = EmbeddingService.openAI
@@ -58,6 +59,11 @@ struct AppSettings: Codable, Equatable {
     var showMenuBarIcon = true
     var excludeOverlayFromCapture = false
     var reasoningService = ReasoningService.sharedOpenAI
+    /// Where speech recognition, knowledge indexing and (OpenAI) answers read their OpenAI key.
+    /// Defaults keep the historical behaviour: indexing used the speech recognition key.
+    var speechKeySource = OpenAIKeySlot.speech
+    var indexKeySource = OpenAIKeySlot.speech
+    var answersKeySource = OpenAIKeySlot.answers
     var transcriptFontSize = 12.0
     /// Rows the overlay transcript shows when expanded; collapsed always shows two.
     var transcriptExpandedLines = 6
@@ -111,12 +117,15 @@ struct AppSettings: Codable, Equatable {
         case geminiConnection, openRouterConnection, groqConnection, cerebrasConnection, ollamaConnection, volcengineConnection, siliconFlowConnection
         case listeningService, liveSpeechLanguage, appleSpeechLanguage, embeddingService, overlayAutoHeight, overlayEdgeHide
         case liveModel, reasoningModel, embeddingModel, reasoningEffort, openAIProcessing, mode, scenario, automaticSuggestions, includeConversation, retrievalCount, language, background, excludeOverlayFromCapture, reasoningService, anthropicModel, anthropicEffort, deepSeekModel, deepSeekEffort, compatibleBaseURL, compatiblePath, compatibleModel
+        case speechKeySource, indexKeySource, answersKeySource
     }
     init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
         professionalTermsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .professionalTermsEnabled)) ?? false
-        professionalTerms = ProfessionalTerms.clean(((try? c.decodeIfPresent([String].self, forKey: .professionalTerms)) ?? ProfessionalTerms.examples).joined(separator: "\n"))
+        professionalTerms = ProfessionalTerms.clean(((try? c.decodeIfPresent([String].self, forKey: .professionalTerms)) ?? []).joined(separator: "\n"))
+        // Earlier versions saved the examples as the default list; untouched, they were never the user's.
+        if professionalTerms == ProfessionalTerms.examples { professionalTerms = [] }
         knowledgeMode = (try? c.decodeIfPresent(KnowledgeMode.self, forKey: .knowledgeMode)) ?? knowledgeMode
         answerLanguage = (try? c.decodeIfPresent(AnswerLanguage.self, forKey: .answerLanguage)) ?? answerLanguage
         listeningService = (try? c.decodeIfPresent(ListeningService.self, forKey: .listeningService)) ?? listeningService
@@ -155,6 +164,9 @@ struct AppSettings: Codable, Equatable {
         showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? showMenuBarIcon
         excludeOverlayFromCapture = (try? c.decodeIfPresent(Bool.self, forKey: .excludeOverlayFromCapture)) ?? excludeOverlayFromCapture
         reasoningService = (try? c.decodeIfPresent(ReasoningService.self, forKey: .reasoningService)) ?? reasoningService
+        speechKeySource = (try? c.decodeIfPresent(OpenAIKeySlot.self, forKey: .speechKeySource)) ?? speechKeySource
+        indexKeySource = (try? c.decodeIfPresent(OpenAIKeySlot.self, forKey: .indexKeySource)) ?? indexKeySource
+        answersKeySource = (try? c.decodeIfPresent(OpenAIKeySlot.self, forKey: .answersKeySource)) ?? answersKeySource
         anthropicModel = (try? c.decodeIfPresent(String.self, forKey: .anthropicModel)) ?? anthropicModel
         anthropicEffort = (try? c.decodeIfPresent(String.self, forKey: .anthropicEffort)) ?? anthropicEffort
         deepSeekModel = (try? c.decodeIfPresent(String.self, forKey: .deepSeekModel)) ?? deepSeekModel

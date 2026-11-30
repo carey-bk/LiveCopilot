@@ -1347,7 +1347,10 @@ final class KnowledgeVerificationTests: XCTestCase {
         var settings = AppSettings(); settings.professionalTerms = terms
         let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(restored.professionalTerms, terms)
-        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).professionalTerms, ProfessionalTerms.examples)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).professionalTerms, [], "examples are a placeholder, not defaults")
+        var untouched = AppSettings(); untouched.professionalTerms = ProfessionalTerms.examples
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(untouched)).professionalTerms, [],
+                       "an earlier version's untouched example list is not kept as the user's terms")
         settings.professionalTerms = []
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)).professionalTerms, [])
         XCTAssertFalse(ProfessionalTerms.supportsNativeEnhancement(.paraformer), "Shipped Paraformer must never claim hotword support")
@@ -2835,3 +2838,4 @@ final class P2RegressionTests: XCTestCase {
         XCTAssertEqual(perms, 0o600)
     }
 }
+

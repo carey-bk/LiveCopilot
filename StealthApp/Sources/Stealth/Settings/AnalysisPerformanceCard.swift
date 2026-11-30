@@ -193,24 +193,48 @@ struct AnalysisMetrics: View {
 
     private var latencyTier: some View {
         tierLabel(displayedTTFT.flatMap { AnalysisMetricTier.range($0, classify: AnalysisMetricTier.latency) },
+                  span: displayedTTFT.flatMap { tierSpan($0, classify: AnalysisMetricTier.latency) },
                   explanation: b("First-token reference: fast ≤1.5 s; moderate >1.5–3.5 s; slow >3.5 s.",
                                  "首 Token 参考：很快 ≤1.5 秒；中等 >1.5–3.5 秒；较慢 >3.5 秒。"))
     }
     private var generationTier: some View {
         tierLabel(displayedSpeed.flatMap { AnalysisMetricTier.range($0, classify: AnalysisMetricTier.generation) },
+                  span: displayedSpeed.flatMap { tierSpan($0, classify: AnalysisMetricTier.generation) },
                   explanation: b("Generation reference: fast ≥100 tok/s; moderate ≥50 and <100; slow <50.",
                                  "生成速度参考：很快 ≥100 tok/s；中等 ≥50 且 <100；较慢 <50。"))
     }
     private var priceTier: some View {
-        tierLabel(price.flatMap { AnalysisMetricTier.price($0.output, currency: $0.currency) },
-                  explanation: price?.currency == .cny
-                    ? b("Rated by output price per million tokens: inexpensive ≤¥10; moderate >¥10–50; expensive >¥50.",
-                        "按每百万输出 Token 单价分档：便宜 ≤¥10；适中 >¥10–50；昂贵 >¥50。")
-                    : b("Rated by output price per million tokens: inexpensive ≤$1.5; moderate >$1.5–7.5; expensive >$7.5.",
-                        "按每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–7.5；昂贵 >$7.5。"))
+        // Rated on the provider's original quote, not the converted display amount, so a model's
+        // tier does not change with the display currency.
+        tierLabel(price.flatMap { AnalysisMetricTier.price($0.quote.output, currency: $0.quote.currency) },
+                  explanation: price?.quote.currency == .cny
+                    ? b("Rated by the provider's output price per million tokens (CNY quote): inexpensive ≤¥10; moderate >¥10–70; expensive >¥70.",
+                        "按服务商人民币报价的每百万输出 Token 单价分档：便宜 ≤¥10；适中 >¥10–70；昂贵 >¥70。")
+                    : b("Rated by the provider's output price per million tokens (USD quote): inexpensive ≤$1.5; moderate >$1.5–10; expensive >$10.",
+                        "按服务商美元报价的每百万输出 Token 单价分档：便宜 ≤$1.5；适中 >$1.5–10；昂贵 >$10。"))
     }
-    @ViewBuilder private func tierLabel(_ tier: AnalysisMetricTier?, explanation: String) -> some View {
-        if let tier {
+    /// The better and worse tier a range's two ends fall in (e.g. 1.4–2.3 s: fast and moderate).
+    private func tierSpan(_ text: String, classify: (Double?) -> AnalysisMetricTier?) -> (AnalysisMetricTier, AnalysisMetricTier)? {
+        guard let bounds = AnalysisMetricTier.bounds(text),
+              let a = classify(bounds.lowerBound), let b = classify(bounds.upperBound), a != b else { return nil }
+        let rank: [AnalysisMetricTier] = [.fast, .steady, .slow]
+        return (rank.firstIndex(of: a) ?? 0) <= (rank.firstIndex(of: b) ?? 0) ? (a, b) : (b, a)
+    }
+    @ViewBuilder private func tierLabel(_ tier: AnalysisMetricTier?, span: (AnalysisMetricTier, AnalysisMetricTier)? = nil,
+                                        explanation: String) -> some View {
+        if tier == .uncertain, let span {
+            // A range across two tiers names both ends instead of "undecided".
+            let (better, betterColor) = tierStyle(span.0)
+            let (worse, worseColor) = tierStyle(span.1)
+            HStack(spacing: 4) {
+                HStack(spacing: 2) {
+                    Circle().fill(betterColor).frame(width: 6, height: 6)
+                    Circle().fill(worseColor).frame(width: 6, height: 6)
+                }
+                Text(better + "～" + worse).foregroundStyle(.secondary)
+            }
+            .help(explanation + b(" The range spans two tiers.", " 区间跨越两个档位。"))
+        } else if let tier {
             let (text, color) = tierStyle(tier)
             HStack(spacing: 4) {
                 Circle().fill(color).frame(width: 6, height: 6)

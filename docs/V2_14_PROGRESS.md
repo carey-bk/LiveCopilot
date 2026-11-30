@@ -2,7 +2,7 @@
 
 分支：`feature/2.14-analysis-models`（基于 `main` = `776c5da`）
 计划依据：`docs/V2_14_ANALYSIS_PAGE_AND_MODELS_PLAN.md`
-模型与协议参考：`/Users/careyzhang/Documents/Codex Project/2609 LiveCopilot/reports/LiveCopilot 2.14 回答模型更新与 Claude 接入.md`
+模型与协议参考：`reports/LiveCopilot 2.14 回答模型更新与 Claude 接入.md（本地研究报告，未入库）`
 
 ---
 

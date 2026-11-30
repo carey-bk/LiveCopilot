@@ -20,11 +20,11 @@ final class AppCoordinator: ObservableObject {
             let translationSettings = Self.lightweightThinking(settings)
             let provider: any ReasoningProvider
             if let testTranslationProviderFactory {
-                provider = try testTranslationProviderFactory(cachedKey, cachedAnalysisKey)
+                provider = try testTranslationProviderFactory(answerLiveKey, cachedAnalysisKey)
             } else if isMock {
                 provider = mockReasoning ?? MockReasoningProvider()
             } else {
-                provider = try ReasoningProviderFactory.make(settings: translationSettings, liveKey: cachedKey, analysisKey: cachedAnalysisKey)
+                provider = try ReasoningProviderFactory.make(settings: translationSettings, liveKey: answerLiveKey, analysisKey: cachedAnalysisKey)
             }
             translationCredentialReference = credentialReference
             translation.start(target: target, provider: provider, lines: transcript.lines)
@@ -260,6 +260,9 @@ final class AppCoordinator: ObservableObject {
     private var credentialRevision = UUID()
     private var cachedKey: String?
     private var cachedAnalysisKey: String?
+    /// Knowledge indexing's OpenAI key, read from `settings.indexKeySource`.
+    private var cachedIndexKey: String?
+    private var indexCredentialRevision = UUID()
     private var analysisCredentialRevision = UUID()
     private var analysisCredentialReference: CredentialReference?
     private var isShuttingDown = false
@@ -358,6 +361,11 @@ final class AppCoordinator: ObservableObject {
                 (try? oldValue.analysisCredentialReference()) != (try? settings.analysisCredentialReference()) {
                 refreshAnalysisKeyState()
             }
+            if oldValue.speechKeySource != settings.speechKeySource { refreshKeyState() }
+            if oldValue.indexKeySource != settings.indexKeySource
+                || (oldValue.embeddingService != settings.embeddingService && settings.embeddingService == .openAI) {
+                refreshIndexKeyState()
+            }
             if oldValue.knowledgeMode != settings.knowledgeMode {
                 if settings.knowledgeMode.usesKnowledgeBase { prepareLocalRetrieval() }
                 else { retrievalPreparationTask?.cancel() }
@@ -378,6 +386,14 @@ final class AppCoordinator: ObservableObject {
     @Published var isCheckingKey = false
     @Published var keyNeedsAuthorization = false
     @Published var hasAnalysisKey = false
+    @Published var hasIndexKey = false
+    @Published var isCheckingIndexKey = false
+    @Published var indexKeyNeedsAuthorization = false
+    @Published var indexKeyStatus = "No credential available."
+    @Published private(set) var indexKeyCheckFeedback: CredentialCheckFeedback?
+    /// OpenAI slots known to hold a key (saved, or present but awaiting authorization). Drives
+    /// which places another place can sync its key from.
+    @Published private(set) var savedOpenAIKeySlots: Set<OpenAIKeySlot> = []
     @Published var discoveredAnalysisModels: [ReasoningService: [String]] = [:]
     @Published var discoveringAnalysisModels = false
     @Published var modelDiscoveryError: String? = nil
@@ -482,6 +498,8 @@ final class AppCoordinator: ObservableObject {
         else if settings.requiresOpenAIKey { refreshKeyState() }
         else { keyStatus = "OpenAI is not required by the selected local services." }
         refreshAnalysisKeyState()
+        refreshIndexKeyState()
+        probeOpenAIKeySlots()
         systemAudio.onPCM16 = { [weak self] data, sessionID in
             Task { @MainActor in
                 guard let self, self.liveEpoch == sessionID else { return }
@@ -772,12 +790,11 @@ final class AppCoordinator: ObservableObject {
             defer { if credentialRevision == revision { isCheckingKey = false } }
             do {
                 // A locked Keychain or its access prompt must never freeze the native UI.
-                let result = try await readCredential(.live, interactive: interactive)
+                let slot = settings.speechKeySource
+                let result = try await readCredential(slot.reference, interactive: interactive)
                 let key = result.key
                 guard credentialRevision == revision else { return }
-                if cachedKey != key {
-                    embeddingVerificationEpoch = UUID(); embeddingVerificationTask?.cancel(); embeddingVerificationTask = nil; embeddingVerification = .idle
-                }
+                noteSlot(slot, present: key != nil || result.needsAuthorization)
                 cachedKey = key; hasAPIKey = key != nil
                 DebugLog.log("credential.ready role=live available=\(hasAPIKey)")
                 keyNeedsAuthorization = result.needsAuthorization
@@ -799,11 +816,6 @@ final class AppCoordinator: ObservableObject {
         let revision = UUID(); analysisCredentialRevision = revision
         if !interactive { cachedAnalysisKey = nil; hasAnalysisKey = false; analysisKeyNeedsAuthorization = false }
         isCheckingAnalysisKey = false
-        guard settings.reasoningService != .sharedOpenAI else {
-            analysisKeyStatus = "Using the Live service credential."
-            analysisKeyCheckFeedback = nil
-            return interactive ? refreshKeyState(interactive: true) : nil
-        }
         guard !isMock || credentialReader != nil else {
             hasAnalysisKey = true; analysisKeyStatus = "Mock providers — no credential needed."
             if interactive { analysisKeyCheckFeedback = .found }
@@ -820,6 +832,9 @@ final class AppCoordinator: ObservableObject {
                     let result = try await readCredential(reference, interactive: interactive)
                     let key = result.key
                     guard analysisCredentialRevision == revision else { return }
+                    if let slot = OpenAIKeySlot.allCases.first(where: { $0.reference == reference }) {
+                        noteSlot(slot, present: key != nil || result.needsAuthorization)
+                    }
                     cachedAnalysisKey = key; hasAnalysisKey = key != nil
                     DebugLog.log("credential.ready role=analysis available=\(hasAnalysisKey)")
                     analysisKeyNeedsAuthorization = result.needsAuthorization
@@ -838,26 +853,116 @@ final class AppCoordinator: ObservableObject {
             return nil
         }
     }
+    /// Knowledge indexing's OpenAI key, from the slot `settings.indexKeySource` names.
+    @discardableResult func refreshIndexKeyState(interactive: Bool = false) -> Task<Void, Never>? {
+        indexKeyCheckFeedback = interactive ? .checking : nil
+        let revision = UUID(); indexCredentialRevision = revision
+        if !interactive { cachedIndexKey = nil; hasIndexKey = false; indexKeyNeedsAuthorization = false }
+        isCheckingIndexKey = false
+        guard !isMock || credentialReader != nil else {
+            hasIndexKey = true; indexKeyStatus = "Mock providers — no credential needed."
+            if interactive { indexKeyCheckFeedback = .found }
+            return nil
+        }
+        guard settings.embeddingService == .openAI || interactive else {
+            indexKeyStatus = "OpenAI is not required by the selected local services."
+            return nil
+        }
+        let slot = settings.indexKeySource
+        isCheckingIndexKey = true
+        indexKeyStatus = "Checking Keychain…"
+        return Task {
+            defer { if indexCredentialRevision == revision { isCheckingIndexKey = false } }
+            do {
+                let result = try await readCredential(slot.reference, interactive: interactive)
+                guard indexCredentialRevision == revision else { return }
+                noteSlot(slot, present: result.key != nil || result.needsAuthorization)
+                if cachedIndexKey != result.key { resetEmbeddingVerification() }
+                cachedIndexKey = result.key; hasIndexKey = result.key != nil
+                DebugLog.log("credential.ready role=index available=\(hasIndexKey)")
+                indexKeyNeedsAuthorization = result.needsAuthorization
+                indexKeyStatus = result.message
+                if interactive { indexKeyCheckFeedback = .resolve(checking: false, available: hasIndexKey, authorization: indexKeyNeedsAuthorization, status: indexKeyStatus) }
+                if hasIndexKey && settings.embeddingService == .openAI && !isMock { await verifyEmbeddingIfNeeded() }
+            } catch {
+                guard indexCredentialRevision == revision else { return }
+                cachedIndexKey = nil; hasIndexKey = false
+                indexKeyStatus = error.localizedDescription
+                if interactive { indexKeyCheckFeedback = .failed }
+            }
+        }
+    }
+    private func resetEmbeddingVerification() {
+        embeddingVerificationEpoch = UUID(); embeddingVerificationTask?.cancel(); embeddingVerificationTask = nil; embeddingVerification = .idle
+    }
+    private func noteSlot(_ slot: OpenAIKeySlot, present: Bool) {
+        if present { savedOpenAIKeySlots.insert(slot) } else { savedOpenAIKeySlots.remove(slot) }
+    }
+    /// Which slots hold a key, without prompting: lets every place offer "sync from" choices even
+    /// for slots no current service reads.
+    func probeOpenAIKeySlots() {
+        if isMock && credentialReader == nil { savedOpenAIKeySlots = Set(OpenAIKeySlot.allCases); return }
+        Task {
+            for slot in OpenAIKeySlot.allCases {
+                guard let result = try? await readCredential(slot.reference, interactive: false) else { continue }
+                noteSlot(slot, present: result.key != nil || result.needsAuthorization)
+            }
+        }
+    }
+    /// Places (in use) that read `slot` other than `place` itself: who loses their key if it goes.
+    func placesSyncing(from slot: OpenAIKeySlot, excluding place: OpenAIKeySlot) -> [OpenAIKeySlot] {
+        OpenAIKeySlot.allCases.filter { other in
+            other != place && settings.openAIKeySource(for: other) == slot && openAIKeyInUse(other)
+        }
+    }
+    func openAIKeyInUse(_ place: OpenAIKeySlot) -> Bool {
+        switch place {
+        case .speech: return settings.listeningService == .openAI
+        case .index: return settings.embeddingService == .openAI
+        case .answers: return settings.isOpenAIAnalysis
+        }
+    }
+    /// After a slot's key is saved or removed, every place reading that slot follows at once.
+    private func adoptOpenAIKey(_ value: String?, in slot: OpenAIKeySlot) {
+        noteSlot(slot, present: value != nil)
+        answerCredentialRevision = UUID()
+        if settings.speechKeySource == slot {
+            credentialRevision = UUID(); isCheckingKey = false
+            cachedKey = value; hasAPIKey = value != nil; keyNeedsAuthorization = false
+            keyStatus = value == nil ? "No credential available." : "Saved in macOS Keychain."
+        }
+        if settings.indexKeySource == slot {
+            indexCredentialRevision = UUID(); isCheckingIndexKey = false
+            cachedIndexKey = value; hasIndexKey = value != nil; indexKeyNeedsAuthorization = false
+            indexKeyStatus = value == nil ? "No credential available." : "Saved in macOS Keychain."
+            resetEmbeddingVerification()
+            if value != nil && !isMock && settings.embeddingService == .openAI { Task { await self.verifyEmbeddingIfNeeded() } }
+        }
+        if (try? settings.analysisCredentialReference()) == slot.reference {
+            analysisCredentialRevision = UUID(); isCheckingAnalysisKey = false
+            cachedAnalysisKey = value; hasAnalysisKey = value != nil; analysisKeyNeedsAuthorization = false
+            analysisKeyStatus = value == nil ? "No credential available." : "Saved in macOS Keychain."
+        }
+    }
     private func readCredential(_ reference: CredentialReference, interactive: Bool) async throws -> CredentialState {
         if let credentialReader { return try await credentialReader(reference, interactive) }
         return try await CredentialVault.shared.read(reference, interactive: interactive)
     }
-    func clearCredentialCheckFeedback(analysis: Bool) {
-        if analysis { analysisKeyCheckFeedback = nil } else { liveKeyCheckFeedback = nil }
+    func clearCredentialCheckFeedback(analysis: Bool, place: OpenAIKeySlot = .speech) {
+        if analysis { analysisKeyCheckFeedback = nil } else if place == .index { indexKeyCheckFeedback = nil } else { liveKeyCheckFeedback = nil }
     }
-    func saveCredential(_ value: String, analysis: Bool) async throws {
+    /// Saves into the place's own slot (`place` for speech or indexing; the answers reference when
+    /// `analysis`). Places syncing from that slot pick the new key up immediately.
+    func saveCredential(_ value: String, analysis: Bool, place: OpenAIKeySlot = .speech) async throws {
         guard !isMock || credentialSaver != nil else { return }
-        let reference = analysis ? try settings.analysisCredentialReference() : .live
+        let reference = analysis ? try settings.analysisCredentialReference() : place.reference
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        clearCredentialCheckFeedback(analysis: analysis)
+        clearCredentialCheckFeedback(analysis: analysis, place: place)
         if let credentialSaver { try await credentialSaver(value, reference) }
         else { try await CredentialVault.shared.save(value, for: reference) }
         answerCredentialRevision = UUID()
-        if reference == .live {
-            credentialRevision = UUID(); isCheckingKey = false
-            cachedKey = value; hasAPIKey = true; keyNeedsAuthorization = false; keyStatus = "Saved in macOS Keychain."
-            embeddingVerificationEpoch = UUID(); embeddingVerificationTask?.cancel(); embeddingVerificationTask = nil; embeddingVerification = .idle
-            if !isMock && settings.embeddingService == .openAI { Task { await self.verifyEmbeddingIfNeeded() } }
+        if let slot = OpenAIKeySlot.allCases.first(where: { $0.reference == reference }) {
+            adoptOpenAIKey(value, in: slot)
         } else if (try? settings.analysisCredentialReference()) == reference {
             analysisCredentialRevision = UUID(); isCheckingAnalysisKey = false
             cachedAnalysisKey = value; hasAnalysisKey = true; analysisKeyNeedsAuthorization = false; analysisKeyStatus = "Saved in macOS Keychain."
@@ -866,7 +971,11 @@ final class AppCoordinator: ObservableObject {
             setTranscriptTranslation(translation.target)
         }
     }
-    var hasAnswerCredential: Bool { settings.reasoningService == .sharedOpenAI ? hasAPIKey : hasAnalysisKey }
+    var hasAnswerCredential: Bool { hasAnalysisKey }
+    /// The key answers use when they sync from speech recognition (`.sharedOpenAI`): the answers
+    /// place reads the speech recognition slot itself, so prefer its own read over the speech
+    /// place's (which may sync from yet another slot).
+    private var answerLiveKey: String? { cachedAnalysisKey ?? cachedKey }
     var isAnalysisConnectionVerified: Bool {
         guard let verifiedAnalysisSettings, verifiedCredentialRevision == answerCredentialRevision else { return false }
         return settings.reasoningService == verifiedAnalysisSettings.reasoningService &&
@@ -895,7 +1004,7 @@ final class AppCoordinator: ObservableObject {
     }
     func verifyEmbeddingIfNeeded() async {
         if settings.embeddingService == .local { await localModels.verifyEmbeddingIfNeeded() }
-        else if hasAPIKey && embeddingVerification == .idle { try? await testEmbeddingConnection() }
+        else if hasIndexKey && embeddingVerification == .idle { try? await testEmbeddingConnection() }
     }
     /// Uses fixed text only. Existing documents and indexes are not modified.
     func testEmbeddingConnection() async throws {
@@ -906,8 +1015,11 @@ final class AppCoordinator: ObservableObject {
             guard embeddingVerification.isReady else { throw CancellationError() }
             return
         }
-        let model = settings.embeddingModel, savedKey = cachedKey
-        let key = isMock ? "mock" : try credential()
+        let model = settings.embeddingModel, savedKey = cachedIndexKey
+        guard isMock || cachedIndexKey != nil else {
+            throw CopilotError.message("No OpenAI key for knowledge indexing. Save one, or sync it from another service, in Services.")
+        }
+        let key = isMock ? "mock" : cachedIndexKey!
         let epoch = UUID(); embeddingVerificationEpoch = epoch
         embeddingVerification = .checking
         let operation = Task { @MainActor in
@@ -915,17 +1027,17 @@ final class AppCoordinator: ObservableObject {
                 let provider: any EmbeddingProvider = isMock ? (mockEmbedding ?? MockEmbeddingProvider()) : OpenAIEmbeddingProvider(key: key, model: model)
                 try await EmbeddingConnectionProbe.run(provider: provider)
                 try Task.checkCancellation()
-                guard epoch == embeddingVerificationEpoch, cachedKey == savedKey, model == settings.embeddingModel, settings.embeddingService == .openAI else { return }
+                guard epoch == embeddingVerificationEpoch, cachedIndexKey == savedKey, model == settings.embeddingModel, settings.embeddingService == .openAI else { return }
                 embeddingVerification = .ready
             } catch {
-                guard !Task.isCancelled, epoch == embeddingVerificationEpoch, cachedKey == savedKey, model == settings.embeddingModel, settings.embeddingService == .openAI else { return }
+                guard !Task.isCancelled, epoch == embeddingVerificationEpoch, cachedIndexKey == savedKey, model == settings.embeddingModel, settings.embeddingService == .openAI else { return }
                 embeddingVerification = .failed(error.localizedDescription)
             }
         }
         embeddingVerificationTask = operation
         await withTaskCancellationHandler { await operation.value } onCancel: { operation.cancel() }
         // A cancelled/replaced test must not reset a newer task or publish success.
-        guard epoch == embeddingVerificationEpoch, cachedKey == savedKey, model == settings.embeddingModel else { throw CancellationError() }
+        guard epoch == embeddingVerificationEpoch, cachedIndexKey == savedKey, model == settings.embeddingModel else { throw CancellationError() }
         embeddingVerificationTask = nil
         if Task.isCancelled { embeddingVerification = .idle; throw CancellationError() }
         if case .failed(let message) = embeddingVerification { throw CopilotError.message(message) }
@@ -988,7 +1100,7 @@ final class AppCoordinator: ObservableObject {
                 }
             }
             let provider: any ReasoningProvider = isMock ? (mockReasoning ?? MockReasoningProvider()) :
-                try ReasoningProviderFactory.make(settings: settings, liveKey: cachedKey, analysisKey: cachedAnalysisKey)
+                try ReasoningProviderFactory.make(settings: settings, liveKey: answerLiveKey, analysisKey: cachedAnalysisKey)
             try await AnalysisConnectionProbe.run(provider: provider)
             try Task.checkCancellation()
             guard credentialRevision == answerCredentialRevision else { return }
@@ -1007,23 +1119,20 @@ final class AppCoordinator: ObservableObject {
     func onboardingAnswer(_ question: String) throws -> AsyncThrowingStream<String, Error> {
         guard question.count <= 8000 else { throw CopilotError.message("Keep a manual question under 8,000 characters.") }
         let provider: any ReasoningProvider = isMock ? (mockReasoning ?? MockReasoningProvider()) :
-            try ReasoningProviderFactory.make(settings: settings, liveKey: cachedKey, analysisKey: cachedAnalysisKey)
+            try ReasoningProviderFactory.make(settings: settings, liveKey: answerLiveKey, analysisKey: cachedAnalysisKey)
         let request = AnswerRequest(query: RetrievalQuery.formulate(question: question, context: "", previousQuestion: nil),
                                     conversation: "", scenario: settings.scenario, sources: [], mode: .reply,
                                     knowledgeMode: settings.knowledgeMode, answerLanguage: settings.answerLanguage)
         return provider.stream(request)
     }
-    func removeCredential(analysis: Bool) async throws {
+    func removeCredential(analysis: Bool, place: OpenAIKeySlot = .speech) async throws {
         guard !isMock || credentialRemover != nil else { return }
-        let reference = analysis ? try settings.analysisCredentialReference() : .live
+        let reference = analysis ? try settings.analysisCredentialReference() : place.reference
         if let credentialRemover { try await credentialRemover(reference) }
         else { try await CredentialVault.shared.remove(reference) }
         answerCredentialRevision = UUID()
-        if reference == .live {
-            embeddingVerificationEpoch = UUID(); embeddingVerificationTask?.cancel(); embeddingVerificationTask = nil; embeddingVerification = .idle
-            credentialRevision = UUID(); isCheckingKey = false
-            cachedKey = nil; hasAPIKey = false
-            if !isMock { refreshKeyState() }
+        if let slot = OpenAIKeySlot.allCases.first(where: { $0.reference == reference }) {
+            adoptOpenAIKey(nil, in: slot)
         } else if (try? settings.analysisCredentialReference()) == reference {
             analysisCredentialRevision = UUID(); isCheckingAnalysisKey = false
             cachedAnalysisKey = nil; hasAnalysisKey = false
@@ -1081,7 +1190,7 @@ final class AppCoordinator: ObservableObject {
             if localEmbedding == nil { localEmbedding = LocalEmbeddingProvider(directory: LocalModelKind.embedding.location(in: localModels.root)) }
             return localEmbedding!
         }
-        return OpenAIEmbeddingProvider(key: cachedKey ?? "", model: settings.embeddingModel)
+        return OpenAIEmbeddingProvider(key: cachedIndexKey ?? "", model: settings.embeddingModel)
     }
     /// Pay the one-time local load before a question arrives, only for a usable library.
     /// No ASR fragment retrieval, document re-indexing, model download or cloud call.
@@ -1876,7 +1985,7 @@ final class AppCoordinator: ObservableObject {
         let generation = UUID()
         namingGenerations[record.id] = generation
         // A title needs no deliberation; hidden thinking would also eat the title's token cap.
-        let settings = Self.lightweightThinking(settings), liveKey = cachedKey, analysisKey = cachedAnalysisKey
+        let settings = Self.lightweightThinking(settings), liveKey = answerLiveKey, analysisKey = cachedAnalysisKey
         namingTasks[record.id] = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -2079,7 +2188,7 @@ final class AppCoordinator: ObservableObject {
         guard !query.isEmpty, !isTransitioning, !isShuttingDown else { return }
         guard query.count <= 8000 else { suggestion.fail("Keep a manual question under 8,000 characters."); return }
         if sessionStartedAt == nil { beginOrResumeSession(voice: false) }
-        let settings = settings, liveKey = cachedKey, analysisKey = cachedAnalysisKey
+        let settings = settings, liveKey = answerLiveKey, analysisKey = cachedAnalysisKey
         let embedding = settings.knowledgeMode.usesKnowledgeBase ? try? embeddingProvider() : nil
         let id = scheduled?.answerID ?? UUID(); requestID = id
         sessionAnswerIDs.insert(id)

@@ -4,7 +4,6 @@ struct OnboardingAnalysisView: View {
     @ObservedObject var coordinator: AppCoordinator
     private func b(_ en: String, _ zh: String) -> String { ServiceGuide.text(en, zh, coordinator.settings.language) }
     private var locked: Bool { coordinator.isRunning || coordinator.isTransitioning }
-    private var shared: Bool { coordinator.settings.reasoningService == .sharedOpenAI }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             OnboardingAnswerConfiguration(coordinator: coordinator).disabled(locked)
@@ -19,7 +18,7 @@ struct OnboardingAnalysisView: View {
     private var credentials: some View {
         OnboardingServiceSection(number: 2, title: b("API Key & connection test", "API Key 与连接测试"), status: readyStatus) {
             if (try? coordinator.settings.analysisCredentialReference()) != nil {
-                CredentialEditor(coordinator: coordinator, analysis: !shared, onboarding: true, analysisLayout: true)
+                CredentialEditor(coordinator: coordinator, analysis: true, onboarding: true, analysisLayout: true)
                     .id(coordinator.settings.reasoningService.rawValue + "|" + ((try? coordinator.settings.analysisCredentialReference().account) ?? "invalid"))
                     .disabled(locked)
             } else {

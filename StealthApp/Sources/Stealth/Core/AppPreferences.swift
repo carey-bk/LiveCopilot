@@ -104,6 +104,28 @@ enum ReasoningService: String, Codable, CaseIterable, Identifiable {
     var supportsModelDiscovery: Bool { self == .ollama || self == .openRouter }
 }
 
+/// The three places that can call OpenAI, each with its own Keychain slot. A place either uses
+/// its own slot or reads another place's slot ("sync from"), so one key can serve all three.
+/// Syncing references the slot; nothing is copied, so replacing the source key updates every user.
+enum OpenAIKeySlot: String, Codable, CaseIterable, Identifiable, Sendable {
+    case speech, answers, index
+    var id: String { rawValue }
+    var reference: CredentialReference {
+        switch self {
+        case .speech: return .live
+        case .answers: return .separateOpenAI
+        case .index: return .embeddingOpenAI
+        }
+    }
+    func title(_ language: AppLanguage) -> String {
+        switch self {
+        case .speech: return ServiceGuide.text("Speech recognition", "语音识别", language)
+        case .answers: return ServiceGuide.text("Analysis & answers", "分析与回答", language)
+        case .index: return ServiceGuide.text("Knowledge indexing", "知识库索引", language)
+        }
+    }
+}
+
 /// Persist identity only; secret bytes never belong in settings or URLs.
 struct CredentialReference: Equatable, Sendable {
     let service: String
@@ -111,6 +133,7 @@ struct CredentialReference: Equatable, Sendable {
     var account: String { NSUserName() + accountSuffix }
     static let live = Self(service: "LiveCopilot-OpenAI")
     static let separateOpenAI = Self(service: "LiveCopilot-Reasoning-OpenAI")
+    static let embeddingOpenAI = Self(service: "LiveCopilot-Embedding-OpenAI")
     static let anthropic = Self(service: "LiveCopilot-Reasoning-Anthropic")
     static let deepSeek = Self(service: "LiveCopilot-Reasoning-DeepSeek")
 }
@@ -126,10 +149,30 @@ extension AppSettings {
         default: return reasoningModel
         }
     }
+    /// Which slot each place reads its OpenAI key from. Answers keep the historical encoding:
+    /// `.sharedOpenAI` means "sync from speech recognition"; `.separateOpenAI` reads `answersKeySource`.
+    func openAIKeySource(for place: OpenAIKeySlot) -> OpenAIKeySlot {
+        switch place {
+        case .speech: return speechKeySource
+        case .index: return indexKeySource
+        case .answers: return reasoningService == .sharedOpenAI ? .speech : answersKeySource
+        }
+    }
+    /// Choose where a place reads its OpenAI key from (its own slot or another place's).
+    mutating func setOpenAIKeySource(_ source: OpenAIKeySlot, for place: OpenAIKeySlot) {
+        switch place {
+        case .speech: speechKeySource = source
+        case .index: indexKeySource = source
+        case .answers:
+            guard isOpenAIAnalysis else { return }
+            if source == .speech { reasoningService = .sharedOpenAI; answersKeySource = .answers }
+            else { reasoningService = .separateOpenAI; answersKeySource = source }
+        }
+    }
     func analysisCredentialReference() throws -> CredentialReference {
         switch reasoningService {
-        case .sharedOpenAI: return .live
-        case .separateOpenAI: return .separateOpenAI
+        case .sharedOpenAI: return OpenAIKeySlot.speech.reference
+        case .separateOpenAI: return answersKeySource.reference
         case .anthropic: return .anthropic
         case .deepSeek: return .deepSeek
         case _ where reasoningService.isPreset:
