@@ -1,8 +1,8 @@
 {
-  "version": "2.12",
-  "github_url": "https://github.com/carey-bk/LiveCopilot/releases/download/v2.12/LiveCopilot-2.12-macOS-universal.dmg",
-  "sha256": "3c8c4bb82e22390f3930f4fa46fbfa5db7da4e1dd7dbf64a143055cda0ffbc11",
-  "size": 538440900,
+  "version": "2.14",
+  "github_url": "https://github.com/carey-bk/LiveCopilot/releases/download/v2.14/LiveCopilot-2.14-macOS-universal.dmg",
+  "sha256": "d0f0465544672ab93b2cc8a4dd6f52c699384417f852650949cf311999a63ef5",
+  "size": 538752956,
   "backups": [
     {
       "name": "baidu",
