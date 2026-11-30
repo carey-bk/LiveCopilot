@@ -134,11 +134,21 @@ extension SettingsView {
                 HStack {
                     Text(b("Custom terms", "自定义热词")).font(.callout)
                     Spacer()
-                    Text("\(coordinator.settings.professionalTerms.count) " + b("saved terms", "个词条 · 已保存"))
+                    Text(coordinator.settings.professionalTerms.isEmpty ? b("No terms yet", "尚未添加词条")
+                         : "\(coordinator.settings.professionalTerms.count) " + b("saved terms", "个词条 · 已保存"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 TextEditor(text: $professionalTermsDraft)
                     .font(.body).frame(height: 120).scrollContentBackground(.hidden)
+                    .overlay(alignment: .topLeading) {
+                        // A grey example of the format, shown only while empty; never saved as terms.
+                        if professionalTermsDraft.isEmpty {
+                            Text(ProfessionalTerms.examples.joined(separator: "\n"))
+                                .font(.body).foregroundStyle(.tertiary)
+                                .padding(.leading, 5).padding(.top, 0)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .padding(8).lcWell()
                     .accessibilityLabel(b("One professional term per line", "每行一个专业术语"))
                 Text(b("One term per line. Chinese, English, mixed-language terms and phrases with spaces are supported. Blank and duplicate entries are removed when saved.", "每行一个术语，支持中文、英文、中英混合及含空格的词组。保存时自动忽略空行和重复项。"))
@@ -147,11 +157,11 @@ extension SettingsView {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Spacer()
-                    Button(b("Restore examples", "恢复示例")) { professionalTermsDraft = ProfessionalTerms.examples.joined(separator: "\n") }
                     Button(b("Copy terms", "复制热词列表")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(coordinator.settings.professionalTerms.joined(separator: "\n"), forType: .string)
                     }
+                    .disabled(coordinator.settings.professionalTerms.isEmpty)
                 }
             }
         }

@@ -25,7 +25,8 @@ enum ScenarioProfile: String, Codable, CaseIterable, Identifiable {
 struct AppSettings: Codable, Equatable {
     var listeningService = ListeningService.apple
     var liveSpeechLanguage = LiveSpeechLanguage.mixed
-    var professionalTerms = ProfessionalTerms.examples
+    /// The user's own hotwords. Empty by default: the examples are only a placeholder hint.
+    var professionalTerms: [String] = []
     var professionalTermsEnabled = false
     var appleSpeechLanguage = AppleSpeechLanguage.chinese
     var embeddingService = EmbeddingService.openAI
@@ -122,7 +123,9 @@ struct AppSettings: Codable, Equatable {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
         professionalTermsEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .professionalTermsEnabled)) ?? false
-        professionalTerms = ProfessionalTerms.clean(((try? c.decodeIfPresent([String].self, forKey: .professionalTerms)) ?? ProfessionalTerms.examples).joined(separator: "\n"))
+        professionalTerms = ProfessionalTerms.clean(((try? c.decodeIfPresent([String].self, forKey: .professionalTerms)) ?? []).joined(separator: "\n"))
+        // Earlier versions saved the examples as the default list; untouched, they were never the user's.
+        if professionalTerms == ProfessionalTerms.examples { professionalTerms = [] }
         knowledgeMode = (try? c.decodeIfPresent(KnowledgeMode.self, forKey: .knowledgeMode)) ?? knowledgeMode
         answerLanguage = (try? c.decodeIfPresent(AnswerLanguage.self, forKey: .answerLanguage)) ?? answerLanguage
         listeningService = (try? c.decodeIfPresent(ListeningService.self, forKey: .listeningService)) ?? listeningService
